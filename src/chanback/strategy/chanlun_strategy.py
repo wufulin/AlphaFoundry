@@ -116,6 +116,9 @@ def _try_third_buy(snap, ts: pd.Timestamp, close: float, tol: int) -> Signal | N
     confirm = snap.tf1m.latest_pen("up")
     if breakout is None or pullback is None or confirm is None:
         return None
+    # entry 只在向上确认笔确认的当根 bar 生成一次（事件驱动，避免每 bar 重复 + 退出后立刻重入）
+    if confirm.end_confirm_ts != ts:
+        return None
     return detect_third_buy(c5, breakout, pullback, confirm, tol, ts)
 
 
@@ -128,6 +131,8 @@ def _try_second_buy(snap, ts: pd.Timestamp, close: float, ratio: float) -> Signa
     confirm = snap.tf1m.latest_pen("up")
     if bottom is None or confirm is None:
         return None
+    if confirm.end_confirm_ts != ts:
+        return None
     curr_down, prev_down = down[0], down[1]   # down[0]=最新（curr，创新低），down[1]=次新（prev）
     return detect_second_buy(snap.tf5m.latest_center, regime, prev_down, curr_down, bottom, confirm, ratio, ts)
 
@@ -137,6 +142,9 @@ def _try_divergence_exit(snap, ts: pd.Timestamp, ratio: float) -> Signal | None:
     if len(up) < 2:
         return None
     curr_up, prev_up = up[0], up[1]
+    # 只在 curr up pen 确认的当根 bar 生成一次；否则同一对笔在后续每 bar 重复触发（实测 87% 重复）
+    if curr_up.end_confirm_ts != ts:
+        return None
     return detect_divergence_exit(prev_up, curr_up, ratio, ts)
 
 
