@@ -2,3 +2,28 @@
 .venv/
 __pycache__/
 *.py[cod]
+
+# ===== 凭证（绝不提交）=====
+.env
+*.env
+.env.*
+
+# ===== 数据 / 输出（体积大 · 可能受 license 限制）=====
+data/cache/
+outputs/
+
+# ===== Python 补充 =====
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ===== uv =====
+.python-version
+
+# ===== 编辑器 / 系统 =====
+.vscode/
+.idea/
+.DS_Store

@@ -896,13 +896,23 @@ class AlpacaProvider:
         from alpaca.data.historical import StockHistoricalDataClient
         self.client = StockHistoricalDataClient(key_id, secret_key)
     def fetch_bars(self, symbol, start, end) -> pd.DataFrame:
+        import time
         from alpaca.data.requests import StockBarsRequest
         from alpaca.data.timeframe import TimeFrame
         if start is None or end is None:
             raise ValueError("AlpacaProvider requires start and end")
-        req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Minute,
-                               start=pd.Timestamp(start), end=pd.Timestamp(end), adjustment="split")
-        raw = self.client.get_stock_bars(req).df.reset_index()
+        # 全量 2020–2026 ≈ 66 万根 1m bar，单次请求拿不完（limit≤10000）→ 按月分段拉取 + sleep 避免限速。
+        # adjustment="all"：拆股+分红全调整（与 Polygon adjusted=true 对齐；TSLA 2020-08 1:5 拆股必须调整）。
+        frames = []
+        cur, stop = pd.Timestamp(start), pd.Timestamp(end)
+        while cur < stop:
+            nxt = min(cur + pd.DateOffset(months=1), stop)
+            req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Minute,
+                                   start=cur, end=nxt, adjustment="all", limit=10000)
+            frames.append(self.client.get_stock_bars(req).df.reset_index())
+            cur = nxt
+            time.sleep(0.3)   # 礼貌限速（数据 API ~200 req/min）
+        raw = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
         return _normalize(raw.rename(columns={"timestamp": "ts"}))
 
 class PolygonProvider:
@@ -949,7 +959,36 @@ def fetch_data(provider: str = typer.Option(...), symbol: str = typer.Option(...
     df = p.fetch_bars(symbol, start, end)
     df.to_parquet(out)
     typer.echo(f"wrote {out} ({len(df)} bars)")
+
+
+def _make_provider(provider: str, input_path: Path | None):
+    """凭证一律从环境变量读，绝不硬编码或写进 configs/*.yml（防 git 泄露）。"""
+    import os
+    if provider == "csv":
+        if input_path is None:
+            raise ValueError("csv provider 需要 --input 指向已有 parquet/csv")
+        return CsvProvider(input_path)
+    if provider == "alpaca":
+        key_id = os.environ.get("APCA_API_KEY_ID")
+        secret = os.environ.get("APCA_API_SECRET_KEY")
+        if not key_id or not secret:
+            raise RuntimeError("Alpaca 凭证缺失：export APCA_API_KEY_ID / APCA_API_SECRET_KEY")
+        return AlpacaProvider(key_id, secret)
+    if provider == "polygon":
+        api_key = os.environ.get("POLYGON_API_KEY")
+        if not api_key:
+            raise RuntimeError("Polygon 凭证缺失：export POLYGON_API_KEY")
+        return PolygonProvider(api_key)
+    raise ValueError(f"unknown provider: {provider}")
 ```
+
+#### 凭证与数据安全（Task 9 前置，必读）
+
+- **凭证 = 数据供应商的 API 密钥**（Alpaca 的 `key_id`+`secret_key` / Polygon 的 `api_key`），用于认证与限速。`CsvProvider` 无需凭证。
+- **存放**：一律环境变量（`APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` / `POLYGON_API_KEY`），**绝不**写进 `configs/*.yml` 或代码——`.gitignore` 已排除 `.env`。
+- **Alpaca 免费层获取**：注册 `alpaca.markets` → Dashboard → API Keys 生成一对（paper trading key 即可拉历史）。免费层 IEX 1m bar 历史覆盖 2020–2026；数据 API ~200 req/min。
+- **TSLA 拆股**：2020-08-31 有 1:5 拆股，**必须用 adjusted 数据**。Alpaca 用 `adjustment="all"`（拆股+分红全调整）、Polygon 用 `adjusted=true`，两者口径一致；勿用 `adjustment="split"`（漏分红）或混 raw。
+- **首次拉取后**：`fetch-data` 落盘 `data/cache/TSLA_1m.parquet`，后续 pipeline 走 `CsvProvider` 读 parquet，不重复联网。`data/cache/` 与 `outputs/` 已在 `.gitignore`（体积大 + license，不入库）。
 
 ---
 
