@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import typer
+import yaml
+
+from chanback.data.providers import AlpacaProvider, CsvProvider, PolygonProvider
+from chanback.pipeline import run_pipeline
+
+app = typer.Typer(no_args_is_help=True)
+
+
+def _make_provider(provider: str, input_path: Path | None):
+    if provider == "csv":
+        if input_path is None:
+            raise typer.BadParameter("csv provider requires --input")
+        return CsvProvider(input_path)
+    if provider == "alpaca":
+        import os
+
+        return AlpacaProvider(os.environ["ALPACA_KEY_ID"], os.environ["ALPACA_SECRET_KEY"])
+    if provider == "polygon":
+        import os
+
+        return PolygonProvider(os.environ["POLYGON_API_KEY"])
+    raise typer.BadParameter(f"unknown provider: {provider}")
+
+
+@app.command("fetch-data")
+def fetch_data(
+    provider: str = typer.Option(...),
+    symbol: str = typer.Option(...),
+    start: str | None = typer.Option(None),
+    end: str | None = typer.Option(None),
+    out: Path = typer.Option(...),
+    input_path: Path | None = typer.Option(None, "--input", "--input-path"),
+) -> None:
+    p = _make_provider(provider, input_path)
+    df = p.fetch_bars(symbol, start, end)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(out)
+    typer.echo(f"wrote {out} ({len(df)} bars)")
+
+
+@app.command("run-backtest")
+def run_backtest_cmd(
+    input_path: Path = typer.Option(..., "--input", "--input-path"),
+    symbol: str = typer.Option("TSLA"),
+    out: Path = typer.Option(...),
+    config_path: Path = typer.Option(Path("configs/tsla_chanlun.yml"), "--config"),
+) -> None:
+    config = yaml.safe_load(config_path.read_text())
+    initial_cash = float(config["portfolio"]["initial_cash"])
+    result = run_pipeline(input_path, out, symbol, initial_cash, config)
+    typer.echo(f"wrote {result.output_dir} ({result.trade_count} trades)")
+
+
+if __name__ == "__main__":
+    app()

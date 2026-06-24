@@ -1,0 +1,24 @@
+symbol: TSLA
+data:
+  provider: csv
+  input_path: data/cache/TSLA_1m.parquet
+portfolio:
+  initial_cash: 100000
+  risk_per_trade: 0.01
+  max_shares_per_trade: null
+costs:
+  slippage_bps: 1
+  gap_slip_bps: 5
+  commission_per_share: 0.005
+  minimum_commission: 1.0
+chanlun:
+  tolerance_bps: 5
+  divergence_ratio: 0.8
+  stop_buffer_bps: 10
+  max_holding_days: 3
+  min_merged_bars_between_fractals: 1
+backtest:
+  bar_label: left
+  closed: left
+  no_new_after_min: null
+  force_flat_min: null
