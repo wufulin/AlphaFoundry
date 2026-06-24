@@ -110,8 +110,9 @@ def _try_third_buy(snap, ts: pd.Timestamp, close: float, tol: int) -> Signal | N
     c5 = snap.tf5m.latest_center
     if c5 is None:
         return None
-    breakout = next((p for p in reversed(snap.tf5m.pens) if p.direction == "up" and p.end.price > c5.zg), None)
-    pullback = next((f for f in reversed(snap.tf1m.fractals) if f.kind == "bottom"), None)
+    # 用 index 反向扫 O(k)，不建全 list / 不切片复制
+    breakout = snap.tf5m.latest_pen_where("up", lambda p: p.end.price > c5.zg)
+    pullback = snap.tf1m.latest_fractal("bottom")
     confirm = snap.tf1m.latest_pen("up")
     if breakout is None or pullback is None or confirm is None:
         return None
@@ -120,21 +121,23 @@ def _try_third_buy(snap, ts: pd.Timestamp, close: float, tol: int) -> Signal | N
 
 def _try_second_buy(snap, ts: pd.Timestamp, close: float, ratio: float) -> Signal | None:
     regime = _regime_from_snap(snap, close)
-    down_pens = [p for p in snap.tf1m.pens if p.direction == "down"]
-    if len(down_pens) < 2:
+    down = snap.tf1m.latest_n_pens("down", 2)   # 最近 2 根 down pen（新→旧），O(k)
+    if len(down) < 2:
         return None
-    bottom = next((f for f in reversed(snap.tf1m.fractals) if f.kind == "bottom"), None)
+    bottom = snap.tf1m.latest_fractal("bottom")
     confirm = snap.tf1m.latest_pen("up")
     if bottom is None or confirm is None:
         return None
-    return detect_second_buy(snap.tf5m.latest_center, regime, down_pens[-2], down_pens[-1], bottom, confirm, ratio, ts)
+    curr_down, prev_down = down[0], down[1]   # down[0]=最新（curr，创新低），down[1]=次新（prev）
+    return detect_second_buy(snap.tf5m.latest_center, regime, prev_down, curr_down, bottom, confirm, ratio, ts)
 
 
 def _try_divergence_exit(snap, ts: pd.Timestamp, ratio: float) -> Signal | None:
-    up_pens = [p for p in snap.tf1m.pens if p.direction == "up"]
-    if len(up_pens) < 2:
+    up = snap.tf1m.latest_n_pens("up", 2)
+    if len(up) < 2:
         return None
-    return detect_divergence_exit(up_pens[-2], up_pens[-1], ratio, ts)
+    curr_up, prev_up = up[0], up[1]
+    return detect_divergence_exit(prev_up, curr_up, ratio, ts)
 
 
 def _regime_from_snap(snap, close: float) -> str:

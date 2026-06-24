@@ -17,18 +17,67 @@ Timeframe = Literal["1m", "5m", "15m"]
 
 @dataclass(frozen=True)
 class VisibleTF:
+    # 性能：存全量 tuple + 可见截止 index（fi/pi/ci），visible() 不复制切片；
+    #       latest_* 用 index 反向扫 O(k)，而非全量过滤 O(n)。fractals/pens/centers 保留切片 property 供旧访问。
     timeframe: Timeframe
-    fractals: tuple[Fractal, ...]
-    pens: tuple[Pen, ...]
-    centers: tuple[Center, ...]
+    _fractals: tuple[Fractal, ...]
+    _pens: tuple[Pen, ...]
+    _centers: tuple[Center, ...]
+    fi: int = 0
+    pi: int = 0
+    ci: int = 0
+
+    @property
+    def fractals(self) -> tuple[Fractal, ...]:
+        return self._fractals[: self.fi]
+
+    @property
+    def pens(self) -> tuple[Pen, ...]:
+        return self._pens[: self.pi]
+
+    @property
+    def centers(self) -> tuple[Center, ...]:
+        return self._centers[: self.ci]
 
     @property
     def latest_center(self) -> Center | None:
-        return self.centers[-1] if self.centers else None
+        return self._centers[self.ci - 1] if self.ci > 0 else None
 
     def latest_pen(self, direction: str | None = None) -> Pen | None:
-        seq = self.pens if direction is None else tuple(p for p in self.pens if p.direction == direction)
-        return seq[-1] if seq else None
+        if self.pi == 0:
+            return None
+        if direction is None:
+            return self._pens[self.pi - 1]
+        for i in range(self.pi - 1, -1, -1):
+            if self._pens[i].direction == direction:
+                return self._pens[i]
+        return None
+
+    def latest_fractal(self, kind: str | None = None) -> Fractal | None:
+        if self.fi == 0:
+            return None
+        if kind is None:
+            return self._fractals[self.fi - 1]
+        for i in range(self.fi - 1, -1, -1):
+            if self._fractals[i].kind == kind:
+                return self._fractals[i]
+        return None
+
+    def latest_n_pens(self, direction: str, n: int = 2) -> list[Pen]:
+        out: list[Pen] = []
+        for i in range(self.pi - 1, -1, -1):
+            if self._pens[i].direction == direction:
+                out.append(self._pens[i])
+                if len(out) == n:
+                    return out
+        return out
+
+    def latest_pen_where(self, direction: str, pred) -> Pen | None:
+        for i in range(self.pi - 1, -1, -1):
+            p = self._pens[i]
+            if p.direction == direction and pred(p):
+                return p
+        return None
 
 
 @dataclass(frozen=True)
@@ -56,10 +105,16 @@ class TimeframeStructures:
 
     def visible(self, ts: pd.Timestamp) -> VisibleTF:
         ts = pd.Timestamp(ts)
-        fi = bisect_right(self._fractal_confirm, ts)
-        pi = bisect_right(self._pen_confirm, ts)
-        ci = bisect_right(self._center_confirm, ts)
-        return VisibleTF(self.timeframe, self.fractals[:fi], self.pens[:pi], self.centers[:ci])
+        # 不切片：存全量 tuple 引用 + 截止 index（O(log n) bisect + O(1) 创建，无复制）
+        return VisibleTF(
+            self.timeframe,
+            self.fractals,
+            self.pens,
+            self.centers,
+            bisect_right(self._fractal_confirm, ts),
+            bisect_right(self._pen_confirm, ts),
+            bisect_right(self._center_confirm, ts),
+        )
 
 
 def _confirm_ts(obj) -> pd.Timestamp:
