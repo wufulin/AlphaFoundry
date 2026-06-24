@@ -19,7 +19,13 @@ def _make_provider(provider: str, input_path: Path | None):
     if provider == "alpaca":
         import os
 
-        return AlpacaProvider(os.environ["ALPACA_KEY_ID"], os.environ["ALPACA_SECRET_KEY"])
+        key_id = os.environ.get("APCA_API_KEY_ID")
+        secret = os.environ.get("APCA_API_SECRET_KEY")
+        if not key_id or not secret:
+            raise typer.BadParameter(
+                "Alpaca 凭证缺失：export APCA_API_KEY_ID / APCA_API_SECRET_KEY（见 docs §F4）"
+            )
+        return AlpacaProvider(key_id, secret)
     if provider == "polygon":
         import os
 
