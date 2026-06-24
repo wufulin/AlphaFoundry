@@ -15,7 +15,7 @@
 | 维度 | 定义 |
 |---|---|
 | 持仓周期 | **N 天短线（跨日）**；`chanlun.max_holding_days` 配置（默认 3，**属冻结参数**，见 Part 3） |
-| 方向决策 | **15m 定方向**：regime=uptrend 才开多；range/downtrend 空仓观望 |
+| 方向决策 | **15m 定方向**：uptrend 可开多；range 仅允许二买（下沿/背驰确认）；downtrend 空仓观望 |
 | 入场触发 | **1m/5m 等回踩**：三买（突破 zg 后回抽不破）/ 二买（背驰底分型 + 背驰） |
 | 方向 | **纯多头**，不借券、不做空 |
 | 资金 | 自有资金，**无杠杆、无融资**（`max_shares_by_cash` 为硬约束） |
@@ -47,7 +47,7 @@
 | S4 三买漏"离开中枢"前提 | 严重 | 补前提检查 | Task 6 |
 | S5 包含处理方向不可靠 | 严重 | 用笔方向驱动包含合并 | Task 3 |
 | S6 stop fallback 危险 | 严重 | 拒绝反向 stop，非静默 fallback | Task 7 |
-| S7 日内时间规则未实现 | 严重 | engine 内置 15:55/15:58 规则 | Task 7 |
+| S7 时间退出规则未实现 | 严重 | engine 内置 N 天 time_flat；15:55/15:58 仅作可选日内模式 | Task 7 |
 | S8 多周期与 1m 对齐缺失 | 严重 | 离线全量 + confirm_ts 过滤协议 | Task 5 |
 | M1/M2 交易日历未用/跨日重采样 | 中 | 引入 exchange-calendars 切日 | Task 2 |
 | M3 无 buy-hold benchmark | 中 | metrics 内置 | Task 8 |
@@ -60,7 +60,7 @@
 2. **confirm_ts 协议**（跨周期统一）：
    - 1m Fractal 的 confirm_ts = 右侧 1m bar 的 ts。
    - 5m/15m 结构的 confirm_ts 必须映射到"该 derived bar 收盘后对应的 1m ts"。例：14:30–14:35 的 5m bar 在 14:35:00 收盘，基于它的分型 confirm_ts ≥ `2024-01-02 14:35:00 ET`。
-3. **engine 重写**：事件循环遍历 1m bar，每根 bar 先处理持仓退出（止损/结构/时间），再处理新信号入场（下一根 open 成交）。退出用"保守价"——`min(stop,open)×gap_factor`（v2.1：gap 滑点，比"最差价"名实相符）。
+3. **engine 重写**：事件循环遍历 1m bar，每根 bar 先处理持仓退出（止损/结构/时间），再处理新信号入场（下一根 open 成交）。退出用保守价：盘中触发为 `min(trigger, open)`；仅跨交易日 gap down 穿透时为 `open × gap_factor`。
 4. **退出是头等公民**：`Trade` 必须有 entry+exit；`BacktestResult` 必须有 equity curve。
 
 ---
@@ -185,7 +185,7 @@
 - [ ] Step 1: 测试（**数值断言**：已知 fixture 跑出预期 entry/exit/pnl/equity；止损触发价；gap down 用 open；**gap 滑点**；**N 天 time_flat**；**信号未成交 skipped**）
 - [ ] Step 2–5: TDD
 
-**验收**：`test_stop_loss_fills_at_stop_when_no_gap` + `test_stop_loss_uses_open_on_gap_down` + `test_stop_loss_applies_gap_slip` + `test_time_flat_after_max_holding_days` + `test_signal_skipped_when_insufficient_cash` 必须通过。
+**验收**：`test_stop_loss_fills_at_stop_when_no_gap` + `test_stop_loss_uses_open_on_gap_down` + `test_stop_loss_applies_gap_slip` + `test_trade_pnl_deducts_entry_and_exit_commission` + `test_time_flat_after_max_holding_days` + `test_signal_skipped_when_insufficient_cash` 必须通过。
 
 ---
 
@@ -295,6 +295,9 @@ class Position:
     shares: int
     stop_level: float
     structure_exit_level: float   # 跌破中枢上沿退出
+    entry_commission: float       # 入场佣金，trade-level pnl 需要扣除
+    entry_signal_ts: pd.Timestamp # 触发本仓位的入场信号 ts（audit_trades 精确关联）
+    entry_signal_kind: str        # second_buy / third_buy / monkey/system equivalent
     entry_reason: str
     entry_trading_date: str       # v2.1：入场所属交易日（ET date），N 天时间退出按交易日计数
 
@@ -308,6 +311,8 @@ class Trade:
     exit_price: float
     shares: int
     exit_reason: ExitReason
+    entry_signal_ts: pd.Timestamp
+    entry_signal_kind: str
     pnl: float                    # 已扣佣金/滑点
     pnl_bps: float                # 相对入场价
     holding_minutes: int
@@ -389,6 +394,8 @@ def run_backtest(
         bar = work.iloc[i]
         ts = pd.Timestamp(bar["ts"])
         minute = _minutes_since_midnight(ts)
+        prev_ts = pd.Timestamp(work.iloc[i - 1]["ts"]) if i > 0 else None
+        is_new_trading_day = prev_ts is not None and _trading_date(prev_ts) != _trading_date(ts)
 
         # 下一根 open 成交的订单，在对应 bar 开始时才扣现金并建立持仓
         if pending_entry is not None and pending_entry[0].entry_ts <= ts:
@@ -403,13 +410,20 @@ def run_backtest(
             exit_ts, exit_price, reason = None, None, None
             bar_open, bar_low, bar_close = float(bar["open"]), float(bar["low"]), float(bar["close"])
 
-            # 止损：gap down 用 open，否则用 stop；再乘 gap_factor 反映穿透滑点（v2.1，比"精确停在 stop"更真实）
+            def _trigger_fill(trigger: float) -> float:
+                base = min(trigger, bar_open)
+                # gap_slip_bps 只用于隔夜/跨交易日 gap down 穿透；普通盘中 stop 不额外乘 gap_factor。
+                if is_new_trading_day and bar_open < trigger:
+                    return base * gap_factor
+                return base
+
+            # 止损：gap down 用 open，否则用 stop；隔夜 gap down 才乘 gap_factor 反映穿透滑点。
             if bar_low <= position.stop_level:
-                exit_price = min(position.stop_level, bar_open) * gap_factor
+                exit_price = _trigger_fill(position.stop_level)
                 exit_ts, reason = ts, "stop_loss"
-            # 结构退出（跌破中枢上沿）：同样乘 gap_factor
+            # 结构退出（跌破中枢上沿）：同样只在跨交易日 gap down 时乘 gap_factor。
             elif position.structure_exit_level is not None and bar_low <= position.structure_exit_level:
-                exit_price = min(position.structure_exit_level, bar_open) * gap_factor
+                exit_price = _trigger_fill(position.structure_exit_level)
                 exit_ts, reason = ts, "structure_exit"
             # 信号退出（顶背驰），当根 close 成交
             elif ts in exit_by_ts:
@@ -429,12 +443,13 @@ def run_backtest(
                 comm = _commission(position.shares)
                 proceeds = gross - comm
                 cost = position.entry_price * position.shares
-                pnl = proceeds - cost
+                pnl = proceeds - cost - position.entry_commission
                 holding = int((exit_ts - position.entry_ts).total_seconds() // 60)
                 trades.append(Trade(
                     symbol=position.symbol, entry_ts=position.entry_ts, entry_price=position.entry_price,
                     exit_ts=exit_ts, exit_price=exit_price, shares=position.shares,
-                    exit_reason=reason, pnl=pnl,
+                    exit_reason=reason, entry_signal_ts=position.entry_signal_ts,
+                    entry_signal_kind=position.entry_signal_kind, pnl=pnl,
                     pnl_bps=pnl / cost * 10000 if cost > 0 else 0.0,
                     holding_minutes=holding,
                 ))
@@ -466,7 +481,8 @@ def run_backtest(
                         pending_entry = (Position(
                             symbol=str(next_bar["symbol"]), entry_ts=pd.Timestamp(next_bar["ts"]),
                             entry_price=fill, shares=shares, stop_level=stop,
-                            structure_exit_level=sig.price_level, entry_reason=sig.reason,
+                            structure_exit_level=sig.price_level, entry_commission=comm,
+                            entry_signal_ts=sig.ts, entry_signal_kind=sig.kind, entry_reason=sig.reason,
                             entry_trading_date=_trading_date(pd.Timestamp(next_bar["ts"])),
                         ), fill * shares + comm, comm, slip)
                     else:
@@ -491,8 +507,12 @@ def run_backtest(
         trades.append(Trade(
             symbol=position.symbol, entry_ts=position.entry_ts, entry_price=position.entry_price,
             exit_ts=pd.Timestamp(last["ts"]), exit_price=exit_price, shares=position.shares,
-            exit_reason="time_flat", pnl=(gross - comm) - position.entry_price * position.shares,
-            pnl_bps=0.0, holding_minutes=int((pd.Timestamp(last["ts"]) - position.entry_ts).total_seconds() // 60),
+            exit_reason="time_flat", entry_signal_ts=position.entry_signal_ts,
+            entry_signal_kind=position.entry_signal_kind,
+            pnl=(gross - comm) - position.entry_price * position.shares - position.entry_commission,
+            pnl_bps=((gross - comm) - position.entry_price * position.shares - position.entry_commission)
+                    / (position.entry_price * position.shares) * 10000,
+            holding_minutes=int((pd.Timestamp(last["ts"]) - position.entry_ts).total_seconds() // 60),
         ))
         equity_vals[-1] = cash
 
@@ -537,14 +557,14 @@ def test_stop_loss_applies_gap_slip():   # v2.1：gap 止损穿透滑点专项
     bars = _bars([
         {"symbol":"TSLA","ts":pd.Timestamp("2024-01-02T14:30:00+00:00"),"open":100,"high":101,"low":99,"close":100.5,"volume":1000},
         {"symbol":"TSLA","ts":pd.Timestamp("2024-01-02T14:31:00+00:00"),"open":101,"high":102,"low":100,"close":101,"volume":1000},
-        {"symbol":"TSLA","ts":pd.Timestamp("2024-01-02T14:32:00+00:00"),"open":101,"high":101,"low":95,"close":95,"volume":1000},
+        {"symbol":"TSLA","ts":pd.Timestamp("2024-01-03T14:30:00+00:00"),"open":90,"high":91,"low":89,"close":90,"volume":1000},
     ])
     entry = [Signal("third_buy", pd.Timestamp("2024-01-02T14:30:00+00:00"), 100.0, 96.0, "t", (), "system")]
     res = run_backtest(bars, entry, [], initial_cash=100000, risk_per_trade=0.01,
                        stop_buffer_bps=0, slippage_bps=0, commission_per_share=0, minimum_commission=0,
                        gap_slip_bps=10)  # gap_factor=0.999
-    # 成交价 = 96 × 0.999 = 95.904（gap 穿透滑点让 fill 更差，比"精确停在 stop"真实）
-    assert res.trades[0].exit_price == pytest.approx(96.0 * 0.999)
+    # 跨交易日 gap down open=90 < stop=96 → 成交价=open×gap_factor=89.91
+    assert res.trades[0].exit_price == pytest.approx(90.0 * 0.999)
 
 def test_stop_loss_uses_open_on_gap_down():
     bars = _bars([
@@ -558,6 +578,19 @@ def test_stop_loss_uses_open_on_gap_down():
                        gap_slip_bps=0)
     # 14:32 gap down open=90 < stop=96 → 用 open=90（更差）
     assert res.trades[0].exit_price == 90.0
+
+def test_trade_pnl_deducts_entry_and_exit_commission():   # v2.1：trade-level pnl 与 equity 口径一致
+    bars = _bars([
+        {"symbol":"TSLA","ts":pd.Timestamp("2024-01-02T14:30:00+00:00"),"open":100,"high":101,"low":99,"close":100.5,"volume":1000},
+        {"symbol":"TSLA","ts":pd.Timestamp("2024-01-02T14:31:00+00:00"),"open":101,"high":102,"low":100,"close":101,"volume":1000},
+        {"symbol":"TSLA","ts":pd.Timestamp("2024-01-02T14:32:00+00:00"),"open":101,"high":101,"low":95,"close":95,"volume":1000},
+    ])
+    entry = [Signal("third_buy", pd.Timestamp("2024-01-02T14:30:00+00:00"), 100.0, 96.0, "t", (), "system")]
+    res = run_backtest(bars, entry, [], initial_cash=100000, risk_per_trade=0.01,
+                       stop_buffer_bps=0, slippage_bps=0, commission_per_share=0, minimum_commission=1,
+                       gap_slip_bps=0)
+    # shares=200；gross loss=(96-101)*200=-1000；entry+exit minimum commission=2 → pnl=-1002
+    assert res.trades[0].pnl == pytest.approx(-1002.0)
 
 def test_inverted_stop_rejects_signal_and_records_skip():   # v2.1（S2）：作废计入 skipped
     bars = _bars([
@@ -611,7 +644,7 @@ def test_equity_curve_length_matches_bars():
     assert len(res.equity_curve) == 2  # v1 没有这条
 ```
 
-> **设计要点回顾**：退出在当根 bar 用"保守价"成交——止损/结构退出 = `min(stop, open) × gap_factor`（v2.1：gap 滑点反映穿透，比"精确停在 stop"真实）；入场在**下一根** open 成交——保证"信号确认后才动手"。equity_curve 与 bars 等长，是所有指标的基础。时间规则：v2.1 默认 **N 天时间退出**（按 ET 交易日计数），15:55/15:58 日内模式降级为可选（`no_new_after_min`/`force_flat_min` 默认 None）。
+> **设计要点回顾**：退出在当根 bar 用"保守价"成交——止损/结构退出盘中触发为 `min(trigger, open)`；仅跨交易日 gap down 穿透时为 `open × gap_factor`。入场在**下一根** open 成交，保证"信号确认后才动手"。equity_curve 与 bars 等长，是所有指标的基础。时间规则：v2.1 默认 **N 天时间退出**（按 ET 交易日计数），15:55/15:58 日内模式降级为可选（`no_new_after_min`/`force_flat_min` 默认 None）。
 
 ---
 
@@ -647,18 +680,22 @@ def _regime_defined_pct(view, bars) -> float | None:
 
 
 def _timed_buy_hold_return(view, bars) -> float | None:
-    """v2.1：择时 B&H——15m uptrend（close>zg）持有、否则空仓。同口径吃隔夜 drift，与短线策略可比。"""
+    """v2.1：择时 B&H——上一根已确认 uptrend 决定下一段是否持有，避免当前 close lookahead。"""
     if view is None:
         return None
     work = bars.sort_values("ts")
-    eq, prev = 1.0, None
+    eq, prev, in_market = 1.0, None, False
     for ts, close in zip(work["ts"], work["close"]):
         ts, close = pd.Timestamp(ts), float(close)
         if prev is None:
-            prev = close; continue
-        zg = _latest_center_zg(view, ts)
-        if zg is not None and close > zg:   # uptrend 段持有
+            zg = _latest_center_zg(view, ts)
+            in_market = zg is not None and close > zg
+            prev = close
+            continue
+        if in_market:   # 用上一根 bar 收盘后确定的状态吃 prev→close 这段收益
             eq *= close / prev
+        zg = _latest_center_zg(view, ts)
+        in_market = zg is not None and close > zg
         prev = close
     return eq - 1.0
 
@@ -694,10 +731,11 @@ def compute_metrics(result: BacktestResult, bars: pd.DataFrame, initial_cash: fl
     avg_bps = float(np.mean([t.pnl_bps for t in trades])) if trades else 0.0
     avg_hold = float(np.mean([t.holding_minutes for t in trades])) if trades else 0.0
 
-    # exposure（持仓分钟占比）
-    held_minutes = sum(t.holding_minutes for t in trades)
-    total_minutes = len(bars)
-    exposure = held_minutes / total_minutes if total_minutes else 0.0
+    # exposure（持仓 RTH bar 占比；跨夜自然分钟不进入分母，避免 N 天短线下 exposure > 100%）
+    bar_ts = pd.to_datetime(bars["ts"], utc=True)
+    held_bars = sum(int(((bar_ts >= t.entry_ts) & (bar_ts <= t.exit_ts)).sum()) for t in trades)
+    total_bars = len(bars)
+    exposure = held_bars / total_bars if total_bars else 0.0
 
     # turnover（双边成交额 / 初始资金）
     turnover = sum(t.entry_price * t.shares + t.exit_price * t.shares for t in trades) / initial_cash
@@ -749,6 +787,7 @@ from pathlib import Path
 import pandas as pd
 from chanback.backtest.engine import run_backtest
 from chanback.backtest.metrics import compute_metrics, write_metrics
+from chanback.chanlun.audit import run_full_audit
 from chanback.chanlun.multiframe import build_multiframe_view
 from chanback.data.calendar import filter_regular_hours
 from chanback.data.resample import resample_ohlcv
@@ -780,6 +819,14 @@ def run_pipeline(
     view = build_multiframe_view(bars_1m, bars_5m, bars_15m, config["chanlun"])
     # 4) 信号（三买/二买 + 退出，全部带 confirm_ts）
     entries, exits = generate_signals(view, bars_1m, config)
+    pre = run_full_audit(
+        fractals=list(view.all_fractals()), pens=list(view.all_pens()), centers=list(view.all_centers()),
+        signals=entries + exits, bars_1m=bars_1m,
+        resample_config=("left", "left", 5), macd_adjust=False,
+        center_expected_zd=view.center_initial_zd, center_expected_zg=view.center_initial_zg,
+    )
+    if not pre.passed:
+        raise RuntimeError(f"pipeline aborted before engine: {pre.errors} lookahead errors")
     # 5) 回测
     result = run_backtest(
         bars_1m, entries, exits,
@@ -789,7 +836,14 @@ def run_pipeline(
         slippage_bps=config["costs"]["slippage_bps"],
         commission_per_share=config["costs"]["commission_per_share"],
         minimum_commission=config["costs"]["minimum_commission"],
+        max_holding_days=config["chanlun"]["max_holding_days"],
+        gap_slip_bps=config["costs"]["gap_slip_bps"],
+        no_new_after_min=config.get("backtest", {}).get("no_new_after_min"),
+        force_flat_min=config.get("backtest", {}).get("force_flat_min"),
     )
+    post = run_full_audit(trades=result.trades, signals=entries)
+    if not post.passed:
+        raise RuntimeError(f"pipeline aborted after engine: {post.errors} trade audit errors")
     # 6) 指标 + 报告（v2.1：传 view 增算 regime_defined_pct 与择时 B&H）
     metrics = compute_metrics(result, bars_1m, initial_cash, view=view)
     _write_trades(result.trades, output_dir / "trades.csv")
@@ -802,13 +856,14 @@ def _write_trades(trades, path: Path) -> None:
     rows = [{
         "symbol": t.symbol, "entry_ts": t.entry_ts, "entry_price": t.entry_price,
         "exit_ts": t.exit_ts, "exit_price": t.exit_price, "shares": t.shares,
+        "entry_signal_ts": t.entry_signal_ts, "entry_signal_kind": t.entry_signal_kind,
         "exit_reason": t.exit_reason, "pnl": t.pnl, "pnl_bps": t.pnl_bps,
         "holding_minutes": t.holding_minutes,
     } for t in trades]
     pd.DataFrame(rows).to_csv(path, index=False)
 ```
 
-**测试**必须断言：确定性 fixture 下 `trade_count >= 1` 且 `metrics["trade_count"] == len(trades)`（v1 恒为 0）。同时跑 `audit.assert_no_lookahead(signals=entries + exits, bars_1m=bars_1m, fractals=list(view.all_fractals()), pens=list(view.all_pens()), centers=list(view.all_centers()))` 必须通过。
+**测试**必须断言：确定性 fixture 下 `trade_count >= 1` 且 `metrics["trade_count"] == len(trades)`（v1 恒为 0）。同时跑两段 audit：(1) engine 前 `audit.assert_no_lookahead(signals=entries + exits, bars_1m=bars_1m, fractals=list(view.all_fractals()), pens=list(view.all_pens()), centers=list(view.all_centers()))`；(2) engine 后 `audit.assert_no_lookahead(trades=result.trades, signals=entries)`，两者都必须通过。
 
 ---
 
@@ -1080,7 +1135,7 @@ Task 1 → Task 2 → Task 3 → Task 4 → Task 5（审计锚）
 - Task 5 的未来函数审计测试必须先过，才允许 Task 6 以后依赖它。
 - Task 11 的 pipeline 测试必须断言 `trade_count >= 1`（v1 的 0 是红线）。
 - Task 7 的 engine 测试必须含：gap-down 用 open、**gap 滑点（v2.1）**、反向 stop 作废、**N 天 time_flat（v2.1）**、**信号未成交 skipped（v2.1）**、equity_curve 等长。
-- **v2.1**：audit `audit_trades` 必须关联 trade 到触发 signal 并断言 `entry_ts > signal.ts`（渗入点9 精确化）；`center_initial_zd/zg` 必须覆盖 1m/5m/15m 三周期。
+- **v2.1**：audit `audit_trades` 必须通过 `Trade.entry_signal_ts` 精确关联 trade 到触发入场 signal，并断言 `entry_ts > signal.ts`（渗入点9 精确化）；`center_initial_zd/zg` 必须覆盖 1m/5m/15m 三周期。
 - **v2.1**：Task 12 的 monkey ablation（真实信号 + monkey 退出）为必做，非可选。
 
 ---
@@ -1177,7 +1232,8 @@ def generate_monkey_signals(
         ts = pd.Timestamp(ts)
         bar = bar_lookup.loc[ts]
         stop = float(bar["low"]) * (1 - stop_bps / 10000)
-        monkeys.append(Signal("third_buy", ts, float(bar["close"]), stop, "monkey", (), "monkey"))
+        # price_level=0 禁用结构退出；monkey 只比较随机入场 + 固定 holding + stop + N 天退出。
+        monkeys.append(Signal("third_buy", ts, 0.0, stop, "monkey", (), "monkey"))
     return monkeys
 
 
@@ -1241,6 +1297,10 @@ def _run(bars, entries, exits, config):
         slippage_bps=config["costs"]["slippage_bps"],
         commission_per_share=config["costs"]["commission_per_share"],
         minimum_commission=config["costs"]["minimum_commission"],
+        max_holding_days=config["chanlun"].get("max_holding_days", 3),
+        gap_slip_bps=config["costs"].get("gap_slip_bps", 5),
+        no_new_after_min=config.get("backtest", {}).get("no_new_after_min"),
+        force_flat_min=config.get("backtest", {}).get("force_flat_min"),
     )
     return res, compute_metrics(res, bars, init)
 ```
@@ -1269,7 +1329,7 @@ def test_percentile_rank_basic():
 def test_monkey_reproducible_with_seed():
     bars = _rising_bars()
     rng1 = np.random.default_rng(7); rng2 = np.random.default_rng(7)
-    real = [Signal("third_buy", pd.Timestamp("2024-01-02T14:35:00+00:00"), 101, 99, "t", (), "system")]
+    real = [Signal("third_buy", pd.Timestamp("2024-01-02T14:35:00+00:00"), 0.0, 99, "t", (), "system")]
     a = generate_monkey_signals(real, bars, rng1)
     b = generate_monkey_signals(real, bars, rng2)
     assert a[0].ts == b[0].ts  # 同 seed 必须同输出
@@ -1278,7 +1338,7 @@ def test_real_signal_beats_monkey_on_informative_data():
     """在确定性上升趋势里，低点入场信号应显著优于随机。"""
     bars = _rising_bars()
     # 真实信号：在前 20 根的低点入场（有信息）
-    real = [Signal("third_buy", bars["ts"].iloc[i], float(bars["close"].iloc[i]),
+    real = [Signal("third_buy", bars["ts"].iloc[i], 0.0,
                    float(bars["low"].iloc[i]) * 0.99, "real", (), "system") for i in (5, 10, 15)]
     config = {"portfolio":{"initial_cash":100000,"risk_per_trade":0.01},
               "chanlun":{"stop_buffer_bps":0},"costs":{"slippage_bps":0,"commission_per_share":0,"minimum_commission":0}}
@@ -1290,7 +1350,7 @@ def test_random_signal_not_significant():
     # 真实信号本身就是随机的 → 不应显著优于 monkey
     rng = np.random.default_rng(99)
     rand_ts = rng.choice(bars["ts"].to_numpy()[:50], size=5, replace=False)
-    real = [Signal("third_buy", pd.Timestamp(t), 100, 98, "rand", (), "system") for t in rand_ts]
+    real = [Signal("third_buy", pd.Timestamp(t), 0.0, 98, "rand", (), "system") for t in rand_ts]
     config = {"portfolio":{"initial_cash":100000,"risk_per_trade":0.01},
               "chanlun":{"stop_buffer_bps":0},"costs":{"slippage_bps":0,"commission_per_share":0,"minimum_commission":0}}
     res = permutation_test(bars, real, [], config, n_permutations=200, seed=1)
@@ -1781,19 +1841,24 @@ def audit_signals(signals: Sequence) -> list[AuditFinding]:
 # ---- 渗入点 9：成交（v2.1 精确化：关联到触发信号，entry_ts 严格 > signal.ts）----
 def audit_trades(trades: Sequence, signals: Sequence) -> list[AuditFinding]:
     findings: list[AuditFinding] = []
+    sig_by_ts = {s.ts: s for s in signals}
     for i, t in enumerate(trades):
-        # 关联触发信号：entry_ts 前最近的 signal（精确关联，非"任意更早信号存在"）
-        trigger = max((s for s in signals if s.ts < t.entry_ts), key=lambda s: s.ts, default=None)
+        # 关联触发信号：Trade 必须记录 entry_signal_ts，并能在入场信号表中精确找到。
+        trigger_ts = getattr(t, "entry_signal_ts", None)
+        trigger = sig_by_ts.get(trigger_ts)
         if trigger is None:
-            # entry 前无任何信号 → 违规（monkey signal 也是 signal、在列表内，无需 reason 字符串白名单）
             findings.append(AuditFinding("error", "trade", f"trade{i}",
-                "trade entry_ts has no preceding signal (fill before signal?)"))
+                "trade entry_signal_ts has no matching entry signal"))
         else:
             # 渗入点 9 严格断言：entry_ts > trigger.ts（成交必须在触发信号之后的 bar）
             if not (t.entry_ts > trigger.ts):
                 findings.append(AuditFinding("error", "trade", f"trade{i}",
                     "trade entry_ts must be strictly after its trigger signal ts",
                     f"entry_ts > {trigger.ts}", f"entry_ts = {t.entry_ts}"))
+            if getattr(t, "entry_signal_kind", None) != trigger.kind:
+                findings.append(AuditFinding("error", "trade", f"trade{i}",
+                    "trade entry_signal_kind does not match trigger signal kind",
+                    trigger.kind, getattr(t, "entry_signal_kind", None)))
         if hasattr(t, "exit_ts") and t.exit_ts < t.entry_ts:
             findings.append(AuditFinding("error", "trade", f"trade{i}",
                 "exit_ts before entry_ts"))
@@ -1893,6 +1958,13 @@ class FakeSignal:
     kind: str; ts: pd.Timestamp; price_level: float; stop_level: float
     reason: str; evidence: tuple; source: str = "strategy"
 
+@dataclass(frozen=True)
+class FakeTrade:
+    entry_ts: pd.Timestamp
+    exit_ts: pd.Timestamp
+    entry_signal_ts: pd.Timestamp
+    entry_signal_kind: str
+
 # ---------- 正向：干净结构通过 ----------
 def test_clean_fractals_pass():
     f = FakeFractal("top", pd.Timestamp("2024-01-02T14:31:00+00:00"),
@@ -1906,6 +1978,14 @@ def test_clean_signal_after_evidence_passes():
     sig = FakeSignal("third_buy", pd.Timestamp("2024-01-02T14:31:00+00:00"),
                      100.0, 98.0, "ok", (ev,))
     assert audit.audit_signals([sig]) == []
+
+def test_trade_after_matching_entry_signal_passes():          # 渗入点 9 正向
+    sig = FakeSignal("third_buy", pd.Timestamp("2024-01-02T14:31:00+00:00"),
+                     100.0, 98.0, "ok", (), "system")
+    tr = FakeTrade(pd.Timestamp("2024-01-02T14:32:00+00:00"),
+                   pd.Timestamp("2024-01-02T14:40:00+00:00"),
+                   sig.ts, sig.kind)
+    assert audit.audit_trades([tr], [sig]) == []
 
 # ---------- 反向：植入未来函数，必须抓到（元验证）----------
 def test_fractal_confirm_not_strictly_after_pivot_caught():   # 渗入点 1
@@ -1958,6 +2038,15 @@ def test_assert_no_lookahead_raises_on_planted_future():
     sig = FakeSignal("third_buy", pd.Timestamp("2024-01-02T14:32:00+00:00"), 100.0, 98.0, "x", (ev,))
     with pytest.raises(AssertionError, match="lookahead audit failed"):
         assert_no_lookahead(signals=[sig])
+
+def test_trade_without_matching_entry_signal_caught():        # 渗入点 9 反向
+    sig = FakeSignal("third_buy", pd.Timestamp("2024-01-02T14:31:00+00:00"),
+                     100.0, 98.0, "ok", (), "system")
+    tr = FakeTrade(pd.Timestamp("2024-01-02T14:32:00+00:00"),
+                   pd.Timestamp("2024-01-02T14:40:00+00:00"),
+                   pd.Timestamp("2024-01-02T14:30:00+00:00"), "third_buy")
+    findings = audit.audit_trades([tr], [sig])
+    assert any("matching entry signal" in fl.message for fl in findings)
 ```
 
 **元验证覆盖矩阵**（每个渗入点至少一条反向测试）：
@@ -1968,11 +2057,12 @@ def test_assert_no_lookahead_raises_on_planted_future():
 | 3 笔提前确认 | `test_pen_confirm_not_equal_end_caught` | ✅ |
 | 5 中枢延伸污染 | `audit_centers` + expected_zd/zg | ✅ |
 | 8 信号早于证据 | `test_signal_before_evidence_confirm_caught` | ✅ |
+| 9 成交无法精确关联入场信号 | `test_trade_without_matching_entry_signal_caught` | ✅ |
 | 10 重采样方向错 | `test_resample_right_closed_caught` | ✅ |
-| 11 MACD 非因果 | `test_macd_adjust_true_caught` | ✅ |
+| 11 MACD 口径不一致 | `test_macd_adjust_true_caught` | ✅ |
 | 信任边界 | `test_strategy_signal_without_evidence_caught` | ✅ |
 
-> 剩余渗入点（2/4/6/7/9/12）的测试形态相同，实现时按此模式补齐。
+> 剩余渗入点（2/4/6/7/12）的测试形态相同，实现时按此模式补齐。
 
 ---
 
@@ -1981,13 +2071,13 @@ def test_assert_no_lookahead_raises_on_planted_future():
 audit 不是"最后跑一次"的仪式，而是**每条 pipeline 运行的强制门禁**：
 
 ```python
-# pipeline.py 内（Part 2 §F3 补丁）：生成 signals 后、进 engine 前
+# pipeline.py 内（Part 2 §F3 补丁）：engine 前审结构/信号，engine 后审成交
 from chanback.chanlun.audit import run_full_audit
 
 def run_pipeline(...):
     ...
     entries, exits = generate_signals(view, bars_1m, config)
-    # ↓ 强制门禁：审计不过，pipeline 直接抛错，不进 engine
+    # ↓ 强制门禁 1：结构/信号审计不过，pipeline 直接抛错，不进 engine
     rep = run_full_audit(
         fractals=list(view.all_fractals()), pens=list(view.all_pens()), centers=list(view.all_centers()),
         signals=entries + exits, bars_1m=bars_1m,
@@ -1998,6 +2088,10 @@ def run_pipeline(...):
     if not rep.passed:
         raise RuntimeError(f"pipeline aborted: {rep.errors} lookahead errors")
     result = run_backtest(bars_1m, entries, exits, ...)
+    # ↓ 强制门禁 2：成交审计不过，回测结果不得写入报告/审核文档
+    trade_rep = run_full_audit(trades=result.trades, signals=entries)
+    if not trade_rep.passed:
+        raise RuntimeError(f"pipeline aborted: {trade_rep.errors} trade timing errors")
     ...
 ```
 
@@ -2384,6 +2478,9 @@ rep = run_full_audit(
 if not rep.passed:
     raise RuntimeError(f"pipeline aborted: {rep.errors} lookahead errors")
 result = run_backtest(bars_1m, entries, exits, ...)
+trade_rep = run_full_audit(trades=result.trades, signals=entries)
+if not trade_rep.passed:
+    raise RuntimeError(f"pipeline aborted: {trade_rep.errors} trade timing errors")
 ```
 
 ### 5.8 性能考量
@@ -2480,6 +2577,11 @@ def detect_third_buy(
     # 向上确认笔
     if confirmation_pen.direction != "up":
         return None
+    # 时序：必须是突破离开 → 回抽底分型 → 向上笔确认，不能复用突破前的底分型。
+    if not (breakout_pen.end.pivot_ts < pullback_fractal.pivot_ts):
+        return None
+    if not (pullback_fractal.confirm_ts <= confirmation_pen.end_confirm_ts <= ts):
+        return None
     # 时序：确认笔必须在 ts 前已确认（visible_at 已保证，双重校验）
     if confirmation_pen.end_confirm_ts > ts:
         return None
@@ -2505,7 +2607,7 @@ def detect_second_buy(
     ratio: float,
     ts: pd.Timestamp,
 ) -> Signal | None:
-    # regime 过滤：只在 15m uptrend 或 5m range
+    # regime 过滤：按顶层策略口径，uptrend 可二买；range 也允许二买；downtrend 禁止。
     if regime not in ("uptrend", "range"):
         return None
     # 背驰：curr 创新低 + MACD power 衰减
@@ -2521,7 +2623,11 @@ def detect_second_buy(
     evidence = tuple(x for x in (center, prev_down_pen, curr_down_pen, bottom_fractal, confirmation_pen) if x is not None)
     return make_signal(
         kind="second_buy", ts=ts,
-        price_level=center.zg if center is not None else bottom_fractal.price,
+        # 二买结构退出线 = 止损锚（bottom_fractal.price），而非 center.zg。
+        # engine 的 structure_exit 是"跌破 level"语义；二买入场在中枢下沿（背驰创新低），
+        # 若退出线设为上沿 zg，bar_low<=zg 立即成立 → 入场即被秒退。设为止损锚使结构退出
+        # redundant（止损在 elif 链中先触发），二买靠 止损 + N 天 time_flat + 顶背驰 退出。
+        price_level=bottom_fractal.price,
         stop_level=bottom_fractal.price,
         reason=f"bullish divergence in {regime}",
         evidence=evidence,
@@ -2565,7 +2671,7 @@ def generate_signals(view: MultiFrameView, bars_1m: pd.DataFrame,
         snap = view.visible_at(ts)
 
         # 入场：三买优先，同根 bar 只生成一个入场（避免 engine 多次入场）
-        sig = _try_third_buy(snap, ts, tol)
+        sig = _try_third_buy(snap, ts, close, tol)
         if sig is not None:
             entries.append(sig)
         else:
@@ -2581,7 +2687,10 @@ def generate_signals(view: MultiFrameView, bars_1m: pd.DataFrame,
     return entries, exits
 
 
-def _try_third_buy(snap: VisibleSnapshot, ts: pd.Timestamp, tol: int) -> Signal | None:
+def _try_third_buy(snap: VisibleSnapshot, ts: pd.Timestamp, close: float, tol: int) -> Signal | None:
+    # 顶层策略口径：三买只在 15m uptrend；range 仅允许二买。
+    if _regime_from_snap(snap, close) != "uptrend":
+        return None
     c5 = snap.tf5m.latest_center
     if c5 is None:
         return None
@@ -2636,12 +2745,12 @@ def _regime_from_snap(snap: VisibleSnapshot, close: float) -> str:
 
 | 退出类型 | 由谁处理 | 触发依据 |
 |---|---|---|
-| 止损 | **engine 内置** | `min(stop, bar.open) × gap_factor`（v2.1：gap 滑点，比"精确 stop"真实）；触发=bar.low≤stop |
-| 结构退出（跌破中枢上沿） | **engine 内置** | `min(structure_exit_level, bar.open) × gap_factor`；触发=bar.low≤structure_exit_level |
+| 止损 | **engine 内置** | 盘中 `min(stop, bar.open)`；跨交易日 gap down 时 `bar.open × gap_factor`；触发=bar.low≤stop |
+| 结构退出（跌破中枢上沿） | **engine 内置** | 盘中 `min(structure_exit_level, bar.open)`；跨交易日 gap down 时 `bar.open × gap_factor`；触发=bar.low≤structure_exit_level |
 | 顶背驰退出 | **策略生成 divergence_exit signal** | engine 按 `exit_by_ts[ts]` 查，持仓时触发，当根 close 成交 |
 | 时间退出（N 天，v2.1） | **engine 内置** | 按 ET 交易日计数：`td_ordinal(cur) − td_ordinal(entry) ≥ max_holding_days`（取代 15:58） |
 
-**简化声明**：结构退出用**入场时锚定**的 zg（不随持仓中新 center 上移而更新）。这是第一版简化，避免持仓中重算结构；代价是退出线可能偏松。审核文档需记录。
+**简化声明**：**三买**的结构退出用**入场时锚定**的 zg（不随持仓中新 center 上移而更新）——第一版简化，避免持仓中重算结构，代价是退出线可能偏松。**二买不用 zg 结构退出**：其 `price_level` = 止损锚（`bottom_fractal.price`，见 §6.4）；二买入场在中枢下沿，`bar_low<=zg` 会立即秒退，故二买靠 止损 + N 天 time_flat + 顶背驰 退出。审核文档需分别记录两者口径。
 
 ### 6.8 测试 `tests/strategy/test_chanlun_strategy.py`
 
@@ -2712,6 +2821,20 @@ def test_second_buy_requires_divergence():
     confirm = _pen(_fr("bottom", 15, 102), _fr("top", 20, 108), "up")
     assert detect_second_buy(None, "uptrend", prev, curr, bottom, confirm, 0.8,
                              pd.Timestamp("2024-01-02T14:20:00+00:00")) is None
+
+def test_second_buy_price_level_is_stop_anchor_not_zg():   # v2.1：二买退出线=止损锚，避免入场即秒退
+    center = Center(pd.Timestamp("2024-01-02T14:00:00+00:00"), pd.Timestamp("2024-01-02T14:20:00+00:00"),
+                    zd=100, zg=110, pen_count=3, confirm_ts=pd.Timestamp("2024-01-02T14:20:00+00:00"))
+    prev = _pen(_fr("top", 0, 120), _fr("bottom", 5, 100), "down", macd_area=100)
+    curr = _pen(_fr("top", 10, 118), _fr("bottom", 15, 98), "down", macd_area=60)  # 新低 + power 衰减
+    bottom = _fr("bottom", 15, 98)
+    confirm = _pen(_fr("bottom", 15, 98), _fr("top", 20, 105), "up")
+    sig = detect_second_buy(center, "range", prev, curr, bottom, confirm, 0.8,
+                            pd.Timestamp("2024-01-02T14:22:00+00:00"))
+    assert sig is not None
+    # 二买入场在下沿(98)；退出线必须=止损锚(98)，不得=上沿 zg(110)→否则 bar_low<=110 立即秒退
+    assert sig.price_level == 98.0
+    assert sig.price_level == sig.stop_level
 
 # ---- 退出 ----
 def test_divergence_exit_emits_on_bearish_divergence():
