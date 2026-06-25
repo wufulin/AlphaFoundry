@@ -95,8 +95,18 @@
 
 冻结参数位于 `configs/tsla_chanlun.yml`：`tolerance_bps`、`divergence_ratio`、`stop_buffer_bps`、`max_holding_days`、`gap_slip_bps`、`risk_per_trade`、`min_merged_bars_between_fractals`。
 
-## 10. 第二阶段方向
+## 10. 第二阶段：日线级别（2026-06，已验证）
 
-**日线级别重构**：日线 fractal/pen/center + 二买三买 + 缠论卖点退出（顶背驰/跌破中枢）+ **去掉 N 天强平**（持仓直到卖点）。
+第一阶段短线 walk-forward fail 后，转向日线趋势跟踪（日线二买三买 + 缠论卖点退出 + 去 N 天，纯日线单周期）。
 
-目标：用日线趋势跟踪替代 1m 噪声短线——让策略吃趋势，而非被分钟级退出切碎。待单独 plan。
+**全量 2020–2026**：return **+232.91%**（29 trades：三买 21 + 二买 8），sharpe 1.03，mdd −27.4%，持仓 41 天。B&H +1270%（跑输绝对收益，但风险调整更优）。
+
+**walk-forward（6 月窗、13 窗）**：`positive_return_pct` **84.6% pass**（vs 第一阶段 38.5% fail）。median sharpe 1.35，worst −5.9%，2022-12 +39.5%（熊市反而盈利）。
+
+**monkey permutation（1000 次）**：real_sharpe 1.027 vs monkey_p95 1.004，**`sharpe_percentile_rank` 0.956，`significant_sharpe_at_5pct=True`**（p<0.05）。return 99.9 分位、profit_factor 100 分位。注：sharpe 95.6% 接近 95% 边界，建议加到 5000–10000 次确认。
+
+**三重验证全 pass**：walk-forward（84.6%）+ monkey（significant）+ audit（无未来函数）。
+
+**关键修复**：`resample_daily`（groupby ET date，修 `resample("1D")` 跨 UTC 日产生重复 ts）、`_try_third_buy` 反推时序 confirm→pullback→breakout（修三买 0 信号 bug）、`tolerance_bps` 5→150（日线回抽尺度，1m 的 5bps 不现实）、monkey `_fixed_holding_exits` tz 修复。
+
+**结论**：日线级别形态（趋势跟踪 + 缠论卖点退出）在 TSLA 上**有效**（三重 pass），vs 第一阶段短线形态失效。仍跑输 B&H（+232.91% vs +1270%），但 sharpe 1.03 + walk-forward 稳健 + mdd −27% 表明风险调整后更优。可进入更严格的样本外 / 实盘评估。

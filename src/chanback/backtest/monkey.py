@@ -19,13 +19,13 @@ def _legal_entry_ts(bars: pd.DataFrame, no_new_after_min: int | None) -> np.ndar
 
 
 def _fixed_holding_exits(entries: list[Signal], bars: pd.DataFrame, holding_minutes: int) -> list[Signal]:
-    ts_sorted = np.sort(pd.to_datetime(bars["ts"], utc=True).to_numpy())
+    ts_idx = pd.DatetimeIndex(pd.to_datetime(bars["ts"], utc=True)).sort_values()
     exits: list[Signal] = []
     for entry in entries:
         target = pd.Timestamp(entry.ts) + pd.Timedelta(minutes=holding_minutes)
-        idx = np.searchsorted(ts_sorted, np.datetime64(target), side="left")
-        if idx < len(ts_sorted):
-            exits.append(make_signal("divergence_exit", pd.Timestamp(ts_sorted[idx]), 0, 0, "monkey_time_exit", (), "monkey"))
+        idx = ts_idx.searchsorted(target, side="left")  # pd searchsorted 支持 tz-aware；np.datetime64 会丢 tz 导致比较失败
+        if idx < len(ts_idx):
+            exits.append(make_signal("divergence_exit", pd.Timestamp(ts_idx[idx]), 0, 0, "monkey_time_exit", (), "monkey"))
     return exits
 
 
