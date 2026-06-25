@@ -103,7 +103,7 @@
 
 **walk-forward（6 月窗、13 窗）**：`positive_return_pct` **84.6% pass**（vs 第一阶段 38.5% fail）。median sharpe 1.35，worst −5.9%，2022-12 +39.5%（熊市反而盈利）。
 
-**monkey permutation（1000 次）**：real_sharpe 1.027 vs monkey_p95 1.004，**`sharpe_percentile_rank` 0.956，`significant_sharpe_at_5pct=True`**（p<0.05）。return 99.9 分位、profit_factor 100 分位。注：sharpe 95.6% 接近 95% 边界，建议加到 5000–10000 次确认。
+**monkey permutation（5000 次）**：real_sharpe 1.027 vs monkey_p95 0.961，**`sharpe_percentile_rank` 0.9676，`significant_sharpe_at_5pct=True`**（p<0.05）。return 99.88 分位、profit_factor 100 分位。1000 次 95.6%（近边界）→ 5000 次 96.76%（**边界确认稳定 >95%**，非运气）。
 
 **三重验证全 pass**：walk-forward（84.6%）+ monkey（significant）+ audit（无未来函数）。
 
