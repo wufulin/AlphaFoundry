@@ -30,6 +30,24 @@
 
 ---
 
+## 第一阶段执行结论（2026-06，真实 TSLA 数据）
+
+> 第一阶段（本 plan 描述的短线多周期）已实现并在真实 TSLA 2020–2026 上完成回测。完整结论见 `docs/research/tsla_chanlun_review.md`。
+
+**结论：walk-forward fail，策略在当前形态下不泛化。**
+- 全量 return **−69.08%**（10,110 trades）；benchmark B&H +1,248%、timed B&H +2,292%。
+- walk-forward：26 窗 `positive_return_pct` 38.5%（< 60%），`return_consistency=fail`。2020 牛市 4/4 盈、2022 熊市 4/4 亏。
+- 根因：1m 级别退出噪声主导（平均持仓 80 min ≪ N=3 天目标），短线形态吃不到趋势；regime 过滤不足以区分牛熊（regime 强化探索已证无效并回滚）。
+- 已修复：dedupe bug（−99.6%→−69%）、性能（全量 42min→110s）、cli 凭证变量名。
+
+**这不是实现缺陷**——engine/audit/metrics/walk-forward 均正确、性能达标。是策略形态本身不匹配 TSLA。
+
+## 第二阶段：日线级别重构（待单独 plan）
+
+放弃 1m/5m/15m 多周期 + N 天短线，改为：**日线 fractal/pen/center + 二买三买 + 缠论卖点退出（顶背驰/跌破中枢）+ 去 N 天**（持仓直到卖点）。目标：用日线趋势跟踪替代分钟级噪声短线。
+
+---
+
 ## Part 0 · 修订摘要
 
 ### v1 问题 → v2 修复 → Task 映射

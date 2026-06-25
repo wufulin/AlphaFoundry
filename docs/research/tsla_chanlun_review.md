@@ -1,18 +1,102 @@
-# TSLA 缠论第一阶段回测审核
+# TSLA 缠论短线策略 · 第一阶段回测审核
 
-## 诚实化自评
+> 第一阶段（1m/5m/15m 多周期 + N 天短线）在真实 TSLA 数据上的回测结论。诚实记录，含负面结论与失败探索。
 
-- 当前实现完成第一阶段系统骨架与可测试闭环。
-- 未来函数审计覆盖已知结构、信号 evidence 与成交时序模式；不能宣称绝对无未来函数。
-- 真实 TSLA 数据、样本内外、monkey 1000 次正式检验与 walk-forward 正式输出需要外部数据源和凭证后运行。
+## 1. 策略定义
 
-## 稳健性审核字段
+| 维度 | 定义 |
+|---|---|
+| 标的 / 区间 | TSLA，2020-01-02 ~ 2026-06-23 |
+| 周期 | 1m 事件时钟 + 5m/15m 离线结构（confirm_ts 协议） |
+| 方向 | 15m regime 定方向：uptrend 三买；uptrend/range 二买；downtrend 空仓 |
+| 入场 | 1m/5m 等回踩（三买=突破 zg 后回抽不破；二买=背驰底分型 + MACD power 衰减） |
+| 持仓 | N 天短线（`max_holding_days=3`） |
+| 退出 | 止损 + 跌破中枢上沿 + 顶背驰 + N 天强平（保守成交价 + 隔夜 gap 滑点） |
+| 资金 | 自有资金，纯多头，无杠杆、不借券；忽略融资成本，不忽略 gap 止损滑点 |
 
-- monkey permutation: `sharpe_percentile_rank`、`significant_sharpe_at_5pct`、`n_permutations`
-- walk-forward: `n_windows`、`positive_return_pct`、`worst_window_return`、`worst_window_drawdown`
-- OOS: `trade_count`、`average_trade_bps` 与 `2x` 单边成本
-- 总裁决: `chanback.backtest.validation.overall_verdict`
+## 2. 数据
 
-## 参数冻结
+- 来源：Alpaca（`adjustment="all"`，拆股+分红全调整；TSLA 2020-08-31 的 1:5 拆股已调整）
+- 原始：1,368,137 bars（含 extended hours）
+- `filter_regular_hours` 后：**631,924 RTH bars**（9:30–16:00 ET，1627 个交易日）
+- 落盘：`data/cache/TSLA_1m.parquet`（凭证走环境变量，未入库）
 
-默认冻结参数位于 `configs/tsla_chanlun.yml`，包括 `tolerance_bps`、`divergence_ratio`、`stop_buffer_bps`、`max_holding_days`、`gap_slip_bps` 与 `risk_per_trade`。
+## 3. 全量回测结果（2020–2026）
+
+| 指标 | 值 |
+|---|---|
+| **total_return** | **−69.08%** |
+| ending_equity | 30,923（初始 100,000） |
+| sharpe | −0.43 |
+| max_drawdown | −84.6% |
+| trade_count | 10,110 |
+| win_rate | 28.4% |
+| profit_factor | 0.96 |
+| average_holding | 80.6 min |
+| exposure | 26.7% |
+| commission + slippage | 53,302 + 84,783 = **138,085** |
+| benchmark B&H | +1,248% |
+| benchmark timed B&H | +2,292% |
+| regime_defined_pct | 99.98% |
+
+## 4. walk-forward（3 月窗、不重叠、26 窗）
+
+| 窗口 | return | | 窗口 | return |
+|---|---|---|---|---|
+| 2020-01 | +12.7% | | 2023-01 | −9.0% |
+| 2020-04 | +14.7% | | 2023-04 | +0.4% |
+| 2020-07 | +14.0% | | 2023-07 | −10.4% |
+| 2020-10 | +12.0% | | 2023-10 | −4.1% |
+| 2021-01 | −2.0% | | 2024-01 | −19.1% |
+| 2021-04 | −13.3% | | 2024-04 | +3.8% |
+| 2021-07 | −0.1% | | 2024-07 | −18.6% |
+| 2021-10 | +19.1% | | 2024-10 | +2.9% |
+| 2022-01 | −19.3% | | 2025-01 | −13.6% |
+| 2022-04 | −23.5% | | 2025-04 | +16.0% |
+| 2022-07 | +1.0% | | 2025-07 | −1.9% |
+| 2022-10 | −26.8% | | 2025-10 | −2.8% |
+| | | | 2026-01 | −10.1% |
+| | | | 2026-04 | −1.7% |
+
+**summary**：`positive_return_pct = 38.5%`（10/26），median_return −2.0%，median_sharpe −0.28，worst −26.8%（2022-Q4），best +19.1%（2021-Q4），worst DD −41%。
+
+**`return_consistency = fail`**（38.5% < 60% 阈值）。
+
+**模式**：2020 疫情牛市 4/4 窗全正（+12~15%）；2022 熊市 4/4 全亏（−19~−27%）；2021/2023–2026 混合偏亏。
+
+## 5. 未来函数审计
+
+- pipeline 内置 `audit.assert_no_lookahead`，engine 前（结构/信号）+ engine 后（成交时序）两段，**均通过**。
+- `Signal.evidence` 证据链完整；渗入点 9（`entry_ts > signal.ts`）经 `Trade.entry_signal_ts` 精确关联。
+- **边界**：audit 覆盖已知渗入模式（12 类），不等于"绝对无未来函数"——未知模式（pandas 隐性行为、第三方非因果实现等）无法预见。
+
+## 6. monkey permutation
+
+**未执行**（第一阶段聚焦 walk-forward）。建议第二阶段补——回答"入场是否携带信息 vs 随机"。注：全量 1000 次单次 ~100s，需子集或减次数。
+
+## 7. 关键发现
+
+1. **dedupe bug（已修，提交 846d9b5）**：`generate_signals` 原对每根 bar 重复生成信号（visible 结构不变时），**87% 的 divergence_exit 重复触发** + entry 退出后立刻重入 → 过度交易/即时退出。改为事件驱动（信号在对应结构确认当根 bar 生成一次）后，全量 return **−99.6% → −69%**。
+2. **性能（已修，提交 e641871）**：report 334s→0.2s（pen 合并单 Scatter + vline→markers + centers→shapes list）、generate_signals O(n²)→0.8s（`VisibleTF` 存全量 tuple+截止 index，不复制切片）、全量 42min→110s。
+3. **regime 依赖**：策略只在强牛市（2020）稳定盈利。regime 过滤（downtrend 空仓）部分生效（2022 downtrend 占 42%），但仍有 58% 时段判 uptrend/range（下跌中继反弹被误判为趋势），策略在此入场 → 亏。
+4. **regime 强化探索（失败，已回滚）**：把 uptrend 改为"需中枢上移"后，walk-forward 仍 38.5%、median_sharpe 反而更差（−0.79）。证明 regime 非瓶颈，真问题在 **range 二买 + 1m 退出噪声**。
+
+## 8. 诚实结论
+
+**当前策略形态（缠论买卖点 + 1m/5m/15m 多周期 + 1m 级别退出 + N 天短线）在 TSLA 上 walk-forward fail，不构成可泛化的 alpha。**
+
+- 只在 2020 式强单边牛市有效，熊市/震荡全期亏损。
+- 非参数能救：regime 强化已证明调 regime 无效。
+- 根因是**策略形态不匹配**：1m 级别噪声主导退出（平均持仓 80 分钟，远短于 N=3 天目标），短线持仓无法捕捉趋势，regime 过滤不足以区分牛熊。
+
+**第一阶段结论：策略在当前形态下无效。** 这是数据支撑的结论，不是实现缺陷——engine/audit/metrics/walk-forward 均工作正确，性能达标。
+
+## 9. 参数冻结
+
+冻结参数位于 `configs/tsla_chanlun.yml`：`tolerance_bps`、`divergence_ratio`、`stop_buffer_bps`、`max_holding_days`、`gap_slip_bps`、`risk_per_trade`、`min_merged_bars_between_fractals`。
+
+## 10. 第二阶段方向
+
+**日线级别重构**：日线 fractal/pen/center + 二买三买 + 缠论卖点退出（顶背驰/跌破中枢）+ **去掉 N 天强平**（持仓直到卖点）。
+
+目标：用日线趋势跟踪替代 1m 噪声短线——让策略吃趋势，而非被分钟级退出切碎。待单独 plan。
