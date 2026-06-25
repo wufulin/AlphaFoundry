@@ -55,11 +55,15 @@ def _try_third_buy(snap, ts, close, tol, regime) -> Signal | None:
     if c is None:
         return None
     breakout = snap.latest_pen_where("up", lambda p: p.end.price > c.zg)
-    pullback = snap.latest_fractal("bottom")
     confirm = snap.latest_pen("up")
-    if breakout is None or pullback is None or confirm is None:
+    if breakout is None or confirm is None:
         return None
     if confirm.end_confirm_ts != ts:  # 事件驱动 dedupe
+        return None
+    # 回抽底分型：突破笔终点【之后】的最近底分型（缠论"突破→回抽"正确时序）。
+    # 原取全局 latest bottom 常在突破之前，时序反向 → 三买信号被卡死。
+    pullback = next((f for f in reversed(snap.fractals) if f.kind == "bottom" and f.pivot_ts > breakout.end.pivot_ts), None)
+    if pullback is None:
         return None
     return detect_third_buy(c, breakout, pullback, confirm, tol, ts)
 
