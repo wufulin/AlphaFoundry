@@ -54,16 +54,16 @@ def _try_third_buy(snap, ts, close, tol, regime) -> Signal | None:
     c = snap.latest_center
     if c is None:
         return None
-    breakout = snap.latest_pen_where("up", lambda p: p.end.price > c.zg)
     confirm = snap.latest_pen("up")
-    if breakout is None or confirm is None:
+    if confirm is None or confirm.end_confirm_ts != ts:  # 向上确认笔确认当根（事件驱动 dedupe）
         return None
-    if confirm.end_confirm_ts != ts:  # 事件驱动 dedupe
-        return None
-    # 回抽底分型：突破笔终点【之后】的最近底分型（缠论"突破→回抽"正确时序）。
-    # 原取全局 latest bottom 常在突破之前，时序反向 → 三买信号被卡死。
-    pullback = next((f for f in reversed(snap.fractals) if f.kind == "bottom" and f.pivot_ts > breakout.end.pivot_ts), None)
+    # 缠论三买时序反推：confirm(向上确认笔) → pullback(其起点处的回抽底分型) → breakout(更前的突破笔 end>zg)。
+    # 各自取 latest 会失败：latest_pen_where(end>zg) 常与 latest_pen(up) 同笔，无"突破→回抽"可言。
+    pullback = next((f for f in reversed(snap.fractals) if f.kind == "bottom" and f.pivot_ts <= confirm.start.pivot_ts), None)
     if pullback is None:
+        return None
+    breakout = next((p for p in reversed(snap.pens) if p.direction == "up" and p.end.pivot_ts < pullback.pivot_ts and p.end.price > c.zg), None)
+    if breakout is None:
         return None
     return detect_third_buy(c, breakout, pullback, confirm, tol, ts)
 

@@ -9,7 +9,7 @@ costs:
   commission_per_share: 0.005
   minimum_commission: 1.0
 chanlun:
-  tolerance_bps: 5
+  tolerance_bps: 150    # 日线回抽尺度（1m 的 5bps 对日线不现实，实测回抽中位 ~112bps）
   divergence_ratio: 0.8
   stop_buffer_bps: 10
   max_holding_days: null    # 第二阶段：卖点退出，无时间上限
