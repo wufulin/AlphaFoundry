@@ -33,7 +33,7 @@ def run_backtest(
     slippage_bps: int,
     commission_per_share: float,
     minimum_commission: float,
-    max_holding_days: int = 3,
+    max_holding_days: int | None = 3,
     gap_slip_bps: int = 5,
     no_new_after_min: int | None = None,
     force_flat_min: int | None = None,
@@ -101,7 +101,7 @@ def run_backtest(
                 exit_price = bar_close
                 exit_ts = ts
                 reason = "divergence_exit" if exit_by_ts[ts].kind == "divergence_exit" else "structure_exit"
-            elif td_ordinal[_trading_date(ts)] - td_ordinal[position.entry_trading_date] >= max_holding_days:
+            elif max_holding_days is not None and td_ordinal[_trading_date(ts)] - td_ordinal[position.entry_trading_date] >= max_holding_days:
                 exit_price = bar_close
                 exit_ts = ts
                 reason = "time_flat"

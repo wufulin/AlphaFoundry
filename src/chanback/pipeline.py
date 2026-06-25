@@ -8,11 +8,12 @@ import pandas as pd
 from chanback.backtest.engine import run_backtest
 from chanback.backtest.metrics import compute_metrics, write_metrics
 from chanback.chanlun.audit import run_full_audit
-from chanback.chanlun.multiframe import build_multiframe_view
+from chanback.chanlun.multiframe import build_day_view, build_multiframe_view
 from chanback.data.calendar import filter_regular_hours
-from chanback.data.resample import resample_ohlcv
+from chanback.data.resample import resample_daily, resample_ohlcv
 from chanback.reporting.report import write_report
 from chanback.strategy.chanlun_strategy import generate_signals, make_signal
+from chanback.strategy.daily_strategy import generate_daily_signals
 
 
 @dataclass(frozen=True)
@@ -95,3 +96,38 @@ def _write_trades(trades, path: Path) -> None:
         for t in trades
     ]
     pd.DataFrame(rows).to_csv(path, index=False)
+
+
+def run_daily_pipeline(input_path: Path, output_dir: Path, symbol: str, initial_cash: float, config: dict) -> PipelineResult:
+    """第二阶段：日线级别。resample 1m→1D → 单日线 view → daily signals → engine(max_holding_days=None) → metrics/report。"""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    bars_1m = pd.read_parquet(input_path) if Path(input_path).suffix == ".parquet" else pd.read_csv(input_path, parse_dates=["ts"])
+    bars_1m = bars_1m[bars_1m["symbol"] == symbol].sort_values("ts")
+    bars_1m["ts"] = pd.to_datetime(bars_1m["ts"], utc=True)
+    bars_1d = resample_daily(bars_1m)
+    day_view = build_day_view(bars_1d, config["chanlun"])
+    entries, exits = generate_daily_signals(day_view, bars_1d, config)
+
+    pre = run_full_audit(
+        fractals=list(day_view.all_fractals()), pens=list(day_view.all_pens()), centers=list(day_view.all_centers()),
+        signals=entries + exits, bars_1m=bars_1d, resample_config=("left", "left", 1440), macd_adjust=False,
+    )
+    if not pre.passed:
+        raise RuntimeError(f"daily pipeline aborted before engine: {pre.errors} lookahead errors")
+
+    cl, co, po = config["chanlun"], config["costs"], config["portfolio"]
+    result = run_backtest(
+        bars_1d, entries, exits, initial_cash,
+        po["risk_per_trade"], cl["stop_buffer_bps"], co["slippage_bps"],
+        co["commission_per_share"], co["minimum_commission"],
+        None, co.get("gap_slip_bps", 5), None, None,  # max_holding_days=None（卖点退出）, no_new/force None
+    )
+    post = run_full_audit(trades=result.trades, signals=entries)
+    if not post.passed:
+        raise RuntimeError(f"daily pipeline aborted after engine: {post.errors} trade audit errors")
+
+    metrics = compute_metrics(result, bars_1d, initial_cash)
+    _write_trades(result.trades, output_dir / "trades.csv")
+    write_metrics(metrics, output_dir / "metrics.json")
+    write_report(bars_1d, day_view, result, metrics, output_dir / "report.html")
+    return PipelineResult(output_dir, len(result.trades))

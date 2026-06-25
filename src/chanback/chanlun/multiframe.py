@@ -116,6 +116,16 @@ class TimeframeStructures:
             bisect_right(self._center_confirm, ts),
         )
 
+    # 单周期 view 直接供 report/audit 的 "all_*" 使用（日线 pipeline）
+    def all_fractals(self):
+        return self.fractals
+
+    def all_pens(self):
+        return self.pens
+
+    def all_centers(self):
+        return self.centers
+
 
 def _confirm_ts(obj) -> pd.Timestamp:
     return pd.Timestamp(getattr(obj, "confirm_ts", getattr(obj, "end_confirm_ts", None)))
@@ -182,6 +192,11 @@ class MultiFrameView:
 
 def build_multiframe_view(bars_1m: pd.DataFrame, bars_5m: pd.DataFrame, bars_15m: pd.DataFrame, config: dict) -> MultiFrameView:
     return MultiFrameView(_build_timeframe(bars_1m, "1m", config), _build_timeframe(bars_5m, "5m", config), _build_timeframe(bars_15m, "15m", config))
+
+
+def build_day_view(bars_1d: pd.DataFrame, config: dict) -> TimeframeStructures:
+    """日线单周期 view（第二阶段）。"""
+    return _build_timeframe(bars_1d, "1d", config)
 
 
 def latest_center(view: MultiFrameView, tf: Timeframe, ts: pd.Timestamp) -> Center | None:

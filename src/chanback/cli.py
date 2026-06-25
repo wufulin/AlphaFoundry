@@ -6,7 +6,7 @@ import typer
 import yaml
 
 from chanback.data.providers import AlpacaProvider, CsvProvider, PolygonProvider
-from chanback.pipeline import run_pipeline
+from chanback.pipeline import run_daily_pipeline, run_pipeline
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -59,6 +59,19 @@ def run_backtest_cmd(
     config = yaml.safe_load(config_path.read_text())
     initial_cash = float(config["portfolio"]["initial_cash"])
     result = run_pipeline(input_path, out, symbol, initial_cash, config)
+    typer.echo(f"wrote {result.output_dir} ({result.trade_count} trades)")
+
+
+@app.command("run-daily-backtest")
+def run_daily_backtest_cmd(
+    input_path: Path = typer.Option(..., "--input", "--input-path"),
+    symbol: str = typer.Option("TSLA"),
+    out: Path = typer.Option(...),
+    config_path: Path = typer.Option(Path("configs/tsla_daily.yml"), "--config"),
+) -> None:
+    config = yaml.safe_load(config_path.read_text())
+    initial_cash = float(config["portfolio"]["initial_cash"])
+    result = run_daily_pipeline(input_path, out, symbol, initial_cash, config)
     typer.echo(f"wrote {result.output_dir} ({result.trade_count} trades)")
 
 

@@ -49,3 +49,25 @@ def resample_ohlcv(
     out = pd.concat(parts, ignore_index=True)
     out["bar_close_ts"] = pd.to_datetime(out["ts"], utc=True) + _timeframe_delta(timeframe)
     return out.sort_values(["symbol", "ts"]).reset_index(drop=True)
+
+
+def resample_daily(df: pd.DataFrame) -> pd.DataFrame:
+    """日线聚合：groupby (symbol, ET trading_date) → 每天唯一一行。
+
+    不用 resample('1D')：tz-aware 上 '1D' 按 UTC 日 bin，ET 交易日跨 UTC 日边界会产生重复 ts。
+    ts = 该日 00:00 UTC（代表标识），bar_close_ts = ts + 1day（= 次日 ts，满足 confirm_ts 协议）。
+    """
+    if df.empty:
+        out = df.copy()
+        out["bar_close_ts"] = pd.Series(dtype="datetime64[ns, UTC]")
+        return out
+    work = df.copy()
+    work["ts"] = pd.to_datetime(work["ts"], utc=True)
+    work["trading_date"] = work["ts"].dt.tz_convert("America/New_York").dt.date
+    agg = work.groupby(["symbol", "trading_date"], sort=True).agg(
+        open=("open", "first"), high=("high", "max"), low=("low", "min"),
+        close=("close", "last"), volume=("volume", "sum"),
+    ).reset_index()
+    agg["ts"] = pd.to_datetime(agg["trading_date"]).dt.tz_localize("UTC")
+    agg["bar_close_ts"] = agg["ts"] + pd.Timedelta(days=1)
+    return agg.sort_values(["symbol", "ts"]).reset_index(drop=True)
