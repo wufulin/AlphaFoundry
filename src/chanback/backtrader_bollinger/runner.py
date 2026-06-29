@@ -6,6 +6,8 @@ from typing import Any
 import backtrader as bt
 import pandas as pd
 
+from chanback.backtrader_bollinger.config import BollingerConfig
+from chanback.backtrader_bollinger.data import DataQuality
 from chanback.backtrader_bollinger.metrics import compute_strategy_metrics
 from chanback.backtrader_bollinger.strategy import BollingerBandwidthStrategy
 
@@ -126,3 +128,121 @@ def _run_buy_hold(
     ] if shares else []
     metrics = compute_strategy_metrics(equity, trades, work, initial_cash, commission, 0.0)
     return BacktraderRunResult(trades, [], equity_df, metrics)
+
+
+def run_research_pipeline(
+    bars: pd.DataFrame,
+    config: BollingerConfig,
+    metadata: dict,
+    data_quality: DataQuality,
+) -> dict:
+    from chanback.backtrader_bollinger.optimize import run_optimization
+
+    optimization = run_optimization(bars, config)
+    best_params = {**optimization["best_params"], "params_id": optimization["best"].get("params_id", "")}
+    main = run_single_backtest(
+        bars,
+        _research_params(config, optimization["best_params"]),
+        config.portfolio.initial_cash,
+        config.costs.commission_per_share,
+        config.costs.minimum_commission,
+        config.costs.slippage_bps,
+    )
+    benchmark_metrics = _benchmark_metrics(bars, config)
+    segment_metrics = _segment_metrics(bars, config, optimization["best_params"])
+    equity_rows = main.equity_curve.to_dict(orient="records")
+    drawdown_rows = _drawdown_rows(main.equity_curve)
+    test_rows = optimization["split_metrics"]
+    test = test_rows[test_rows["split"] == "test"].iloc[0].to_dict() if not test_rows.empty and "test" in set(test_rows["split"]) else {}
+    return {
+        "metadata": {
+            **metadata,
+            "symbol": config.symbol,
+            "target_timeframe": config.data.target_timeframe,
+            "costs_included": True,
+            "commission_per_share": config.costs.commission_per_share,
+            "minimum_commission": config.costs.minimum_commission,
+            "slippage_bps": config.costs.slippage_bps,
+        },
+        "data_quality": [data_quality.to_dict()],
+        "best_params": best_params,
+        "optimization_results": optimization["optimization_results"],
+        "sensitivity": optimization["sensitivity"],
+        "split_metrics": optimization["split_metrics"],
+        "segment_metrics": segment_metrics,
+        "benchmark_metrics": benchmark_metrics,
+        "equity_curve": equity_rows,
+        "drawdown_curve": drawdown_rows,
+        "trades": main.trades,
+        "signals": main.signals,
+        "test_sharpe": test.get("sharpe", 0.0),
+        "test_excess_return": test.get("excess_return", 0.0),
+    }
+
+
+def _research_params(config: BollingerConfig, params: dict) -> dict:
+    from dataclasses import asdict
+
+    merged = {
+        **asdict(config.strategy),
+        **asdict(config.risk),
+        "risk_per_trade": config.portfolio.risk_per_trade,
+        "max_position_pct": config.portfolio.max_position_pct,
+        "min_trade_shares": config.portfolio.min_trade_shares,
+    }
+    merged.update(params)
+    return merged
+
+
+def _benchmark_metrics(bars: pd.DataFrame, config: BollingerConfig) -> list[dict]:
+    names = []
+    if config.benchmarks.run_buy_hold:
+        names.append("buy_hold")
+    if config.benchmarks.run_no_volume:
+        names.append("no_volume")
+    if config.benchmarks.run_no_bandwidth:
+        names.append("no_bandwidth")
+    if config.benchmarks.run_donchian:
+        names.append("donchian")
+    rows = []
+    for name in names:
+        result = run_benchmark(
+            name,
+            bars,
+            config.portfolio.initial_cash,
+            config.costs.commission_per_share,
+            config.costs.minimum_commission,
+            config.costs.slippage_bps,
+            config.benchmarks.donchian_period,
+        )
+        rows.append({"name": name, **result.metrics})
+    return rows
+
+
+def _segment_metrics(bars: pd.DataFrame, config: BollingerConfig, params: dict) -> list[dict]:
+    work = bars.copy()
+    work["ts"] = pd.to_datetime(work["ts"], utc=True)
+    rows = []
+    for name, (start, end) in config.segments.items():
+        start_ts = pd.Timestamp(start, tz="UTC")
+        end_ts = pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=1)
+        segment = work[(work["ts"] >= start_ts) & (work["ts"] < end_ts)].copy()
+        result = run_single_backtest(
+            segment,
+            _research_params(config, params),
+            config.portfolio.initial_cash,
+            config.costs.commission_per_share,
+            config.costs.minimum_commission,
+            config.costs.slippage_bps,
+        )
+        rows.append({"segment": name, **result.metrics})
+    return rows
+
+
+def _drawdown_rows(equity_curve: pd.DataFrame) -> list[dict]:
+    if equity_curve.empty:
+        return []
+    work = equity_curve.copy()
+    eq = pd.Series(work["equity"].to_numpy())
+    dd = (eq - eq.cummax()) / eq.cummax()
+    return [{"ts": ts, "drawdown": float(value)} for ts, value in zip(work["ts"], dd, strict=True)]
