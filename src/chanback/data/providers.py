@@ -27,18 +27,25 @@ class CsvProvider:
 
 
 class AlpacaProvider:
-    def __init__(self, key_id: str, secret_key: str):
+    def __init__(self, key_id: str, secret_key: str, timeframe: str = "1Min", adjustment: str = "split"):
         from alpaca.data.historical import StockHistoricalDataClient
 
         self.client = StockHistoricalDataClient(key_id, secret_key)
+        self.timeframe = timeframe
+        self.adjustment = adjustment
 
     def fetch_bars(self, symbol: str, start: str | None, end: str | None) -> pd.DataFrame:
         if start is None or end is None:
             raise ValueError("AlpacaProvider requires start and end")
         from alpaca.data.requests import StockBarsRequest
-        from alpaca.data.timeframe import TimeFrame
 
-        req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Minute, start=pd.Timestamp(start), end=pd.Timestamp(end), adjustment="split")
+        req = StockBarsRequest(
+            symbol_or_symbols=symbol,
+            timeframe=_alpaca_timeframe(self.timeframe),
+            start=pd.Timestamp(start),
+            end=pd.Timestamp(end),
+            adjustment=self.adjustment,
+        )
         raw = self.client.get_stock_bars(req).df.reset_index()
         return _normalize(raw.rename(columns={"timestamp": "ts"}))
 
@@ -75,3 +82,14 @@ def _normalize(df: pd.DataFrame) -> pd.DataFrame:
     out["source"] = "provider"
     out["adjusted"] = pd.Series([True] * len(out), dtype=object)
     return out
+
+
+def _alpaca_timeframe(value: str):
+    from alpaca.data.timeframe import TimeFrame
+
+    normalized = value.lower()
+    if normalized in {"1min", "1minute", "minute"}:
+        return TimeFrame.Minute
+    if normalized in {"1d", "1day", "day"}:
+        return TimeFrame.Day
+    raise ValueError(f"unsupported Alpaca timeframe: {value}")
