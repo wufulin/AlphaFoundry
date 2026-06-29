@@ -20,6 +20,21 @@ class BacktraderRunResult:
     metrics: dict[str, Any]
 
 
+class PerShareCommissionInfo(bt.CommInfoBase):
+    params = (
+        ("commission", 0.0),
+        ("minimum", 0.0),
+        ("stocklike", True),
+        ("commtype", bt.CommInfoBase.COMM_FIXED),
+    )
+
+    def _getcommission(self, size, price, pseudoexec):
+        if size == 0:
+            return 0.0
+        raw = abs(size) * float(self.p.commission)
+        return max(raw, float(self.p.minimum))
+
+
 def run_single_backtest(
     bars: pd.DataFrame,
     params: dict[str, Any],
@@ -33,7 +48,12 @@ def run_single_backtest(
     if slippage_bps:
         cerebro.broker.set_slippage_perc(float(slippage_bps) / 10000)
     if commission_per_share or minimum_commission:
-        cerebro.broker.setcommission(commission=0.0)
+        cerebro.broker.addcommissioninfo(
+            PerShareCommissionInfo(
+                commission=float(commission_per_share),
+                minimum=float(minimum_commission),
+            )
+        )
 
     cerebro.adddata(_pandas_feed(bars))
     cerebro.addstrategy(BollingerBandwidthStrategy, **params)
@@ -45,17 +65,25 @@ def run_single_backtest(
         if not equity.empty
         else pd.Series(dtype=float)
     )
-    metrics = compute_strategy_metrics(equity_series, list(strategy.trades), bars, initial_cash, 0.0, 0.0)
+    trades = list(strategy.trades)
+    commission_paid = _trade_commission_paid(trades)
+    metrics = compute_strategy_metrics(equity_series, trades, bars, initial_cash, commission_paid, 0.0)
     metrics = {
         **metrics,
         "initial_cash": float(initial_cash),
         "ending_equity": float(cerebro.broker.getvalue()),
     }
     return BacktraderRunResult(
-        trades=list(strategy.trades),
+        trades=trades,
         signals=list(strategy.signals),
         equity_curve=equity,
         metrics=metrics,
+    )
+
+
+def _trade_commission_paid(trades: list[dict[str, Any]]) -> float:
+    return float(
+        sum(float(trade.get("entry_commission", 0.0)) + float(trade.get("exit_commission", 0.0)) for trade in trades)
     )
 
 

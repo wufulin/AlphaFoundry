@@ -175,3 +175,19 @@ def test_atr_stop_records_stop_exit():
     exit_reasons = {trade["exit_reason"] for trade in result.trades if trade["exit_reason"]}
 
     assert exit_reasons & {"long_stop", "long_trailing_stop"}
+
+
+def test_commission_is_recorded_in_trade_and_metrics():
+    result = run_single_backtest(
+        _breakout_bars("long", True),
+        _params(max_holding_days=3),
+        initial_cash=100000,
+        commission_per_share=0.01,
+        minimum_commission=1.0,
+        slippage_bps=0,
+    )
+    closed = [trade for trade in result.trades if trade["exit_reason"]]
+
+    assert result.metrics["commission_paid"] > 0
+    assert closed[0]["entry_commission"] > 0
+    assert closed[0]["exit_commission"] > 0
