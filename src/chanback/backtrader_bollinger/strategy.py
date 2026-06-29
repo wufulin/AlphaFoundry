@@ -59,6 +59,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
         self.volume_sma = bt.ind.SMA(self.data.volume, period=self.p.volume_sma_period)
         self.order = None
         self.bandwidth_history: list[float] = []
+        self.volume_history: list[float] = []
         self.signals: list[dict[str, Any]] = []
         self.trades: list[dict[str, Any]] = []
         self.equity: list[dict[str, Any]] = []
@@ -79,6 +80,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
         if self.order is not None:
             self._append_equity(ts)
             self._append_bandwidth(bandwidth)
+            self._append_volume()
             return
 
         if self._was_compressed():
@@ -102,6 +104,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
 
         self._append_equity(ts)
         self._append_bandwidth(bandwidth)
+        self._append_volume()
 
     def notify_order(self, order):
         if order.status in {order.Submitted, order.Accepted}:
@@ -143,8 +146,13 @@ class BollingerBandwidthStrategy(bt.Strategy):
         return self.bandwidth_history[-1] <= threshold
 
     def _volume_confirmed(self) -> bool:
-        volume = float(self.data.volume[0])
-        baseline = float(self.volume_sma[0])
+        lookback = int(self.p.volume_sma_period)
+        if len(self.volume_history) < lookback - 1:
+            return False
+        raw_values = [*self.volume_history[-(lookback - 1) :], float(self.data.volume[0])]
+        values = self._winsorized_volumes(raw_values)
+        volume = float(values[-1])
+        baseline = float(np.mean(values))
         if not np.isfinite(baseline) or baseline <= 0:
             return False
         return volume >= baseline * float(self.p.volume_multiplier)
@@ -249,6 +257,18 @@ class BollingerBandwidthStrategy(bt.Strategy):
     def _append_bandwidth(self, bandwidth: float) -> None:
         if np.isfinite(bandwidth) and bandwidth > 0:
             self.bandwidth_history.append(float(bandwidth))
+
+    def _append_volume(self) -> None:
+        volume = float(self.data.volume[0])
+        if np.isfinite(volume) and volume >= 0:
+            self.volume_history.append(volume)
+
+    def _winsorized_volumes(self, values: list[float]) -> list[float]:
+        quantile = self.p.volume_winsorize_quantile
+        if quantile is None:
+            return values
+        cap = float(np.quantile(values, float(quantile)))
+        return [min(float(value), cap) for value in values]
 
     def _append_equity(self, ts: str) -> None:
         self.equity.append({"ts": ts, "equity": float(self.broker.getvalue())})

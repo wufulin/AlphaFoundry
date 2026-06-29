@@ -36,6 +36,12 @@ def _breakout_then_drop_bars() -> pd.DataFrame:
     return bars
 
 
+def _breakout_with_prior_volume_spike() -> pd.DataFrame:
+    bars = _breakout_bars("long", True)
+    bars.loc[60, "volume"] = 1_000_000
+    return bars
+
+
 def _params(**overrides):
     params = {
         "bb_period": 20,
@@ -114,6 +120,29 @@ def test_volume_filter_blocks_breakout():
 
     assert result.trades == []
     assert any(s["signal_type"] == "volume_rejected" for s in result.signals)
+
+
+def test_volume_winsorize_caps_prior_spike_for_confirmation():
+    without_cap = run_single_backtest(
+        _breakout_with_prior_volume_spike(),
+        _params(volume_multiplier=1.0, volume_winsorize_quantile=None),
+        initial_cash=100000,
+        commission_per_share=0,
+        minimum_commission=0,
+        slippage_bps=0,
+    )
+    with_cap = run_single_backtest(
+        _breakout_with_prior_volume_spike(),
+        _params(volume_multiplier=1.0, volume_winsorize_quantile=0.8),
+        initial_cash=100000,
+        commission_per_share=0,
+        minimum_commission=0,
+        slippage_bps=0,
+    )
+
+    assert without_cap.trades == []
+    assert any(s["signal_type"] == "volume_rejected" for s in without_cap.signals)
+    assert any(t["side"] == "long" for t in with_cap.trades)
 
 
 def test_closed_trade_records_pnl_and_holding_days():
