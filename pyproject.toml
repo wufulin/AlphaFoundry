@@ -5,6 +5,7 @@ description = "ChanLun TSLA short-swing backtesting system"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "backtrader>=1.9.78",
     "exchange-calendars>=4.5",
     "numpy>=1.26",
     "pandas>=2.2",

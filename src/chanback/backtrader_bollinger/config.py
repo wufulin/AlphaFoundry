@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from itertools import product
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+DEFAULT_SPLITS = {
+    "train": ("2015-01-01", "2019-12-31"),
+    "validation": ("2020-01-01", "2021-12-31"),
+    "test": ("2022-01-01", "2023-12-31"),
+    "forward": ("2024-01-01", "2026-12-31"),
+}
+
+SEGMENTS = {
+    "2015-2019": ("2015-01-01", "2019-12-31"),
+    "2020-2021": ("2020-01-01", "2021-12-31"),
+    "2022-2023": ("2022-01-01", "2023-12-31"),
+    "2024-2026": ("2024-01-01", "2026-12-31"),
+}
+
+
+@dataclass(frozen=True)
+class DataConfig:
+    provider: str = "alpaca"
+    input_timeframe: str = "1Min"
+    target_timeframe: str = "1D"
+    rth_only: bool = True
+    adjustment: str = "split"
+    extended_hours: bool = False
+
+
+@dataclass(frozen=True)
+class PortfolioConfig:
+    initial_cash: float = 100000.0
+    risk_per_trade: float = 0.01
+    max_position_pct: float = 0.95
+    min_trade_shares: int = 1
+
+
+@dataclass(frozen=True)
+class CostConfig:
+    commission_per_share: float = 0.0
+    minimum_commission: float = 0.0
+    slippage_bps: int = 2
+
+
+@dataclass(frozen=True)
+class StrategyConfig:
+    allow_short: bool = True
+    breakout_buffer_bps: int = 0
+    volume_winsorize_quantile: float | None = None
+
+
+@dataclass(frozen=True)
+class RiskConfig:
+    max_holding_days: int = 30
+    atr_period: int = 14
+    stop_loss_atr: float = 2.0
+    trailing_atr: float = 3.0
+    take_profit_atr: float | None = None
+
+
+@dataclass(frozen=True)
+class OptimizationConfig:
+    grid: dict[str, list[Any]] = field(default_factory=dict)
+    constraints: dict[str, float | int] = field(default_factory=dict)
+    objective: str = "validation_risk_adjusted_excess"
+
+
+@dataclass(frozen=True)
+class BenchmarkConfig:
+    run_buy_hold: bool = True
+    run_no_volume: bool = True
+    run_no_bandwidth: bool = True
+    run_donchian: bool = True
+    donchian_period: int = 55
+
+
+@dataclass(frozen=True)
+class ReportConfig:
+    max_signal_rows: int = 200
+
+
+@dataclass(frozen=True)
+class BollingerConfig:
+    symbol: str
+    data: DataConfig
+    portfolio: PortfolioConfig
+    costs: CostConfig
+    strategy: StrategyConfig
+    risk: RiskConfig
+    optimization: OptimizationConfig
+    benchmarks: BenchmarkConfig
+    report: ReportConfig
+    splits: dict[str, tuple[str, str]] = field(default_factory=lambda: dict(DEFAULT_SPLITS))
+    segments: dict[str, tuple[str, str]] = field(default_factory=lambda: dict(SEGMENTS))
+
+
+def _section(raw: dict[str, Any], name: str) -> dict[str, Any]:
+    value = raw.get(name, {})
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} section must be a mapping")
+    return value
+
+
+def load_bollinger_config(path: Path) -> BollingerConfig:
+    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ValueError("config root must be a mapping")
+
+    return BollingerConfig(
+        symbol=str(raw.get("symbol", "TSLA")),
+        data=DataConfig(**_section(raw, "data")),
+        portfolio=PortfolioConfig(**_section(raw, "portfolio")),
+        costs=CostConfig(**_section(raw, "costs")),
+        strategy=StrategyConfig(**_section(raw, "strategy")),
+        risk=RiskConfig(**_section(raw, "risk")),
+        optimization=OptimizationConfig(**_section(raw, "optimization")),
+        benchmarks=BenchmarkConfig(**_section(raw, "benchmarks")),
+        report=ReportConfig(**_section(raw, "report")),
+    )
+
+
+def expand_param_grid(grid: dict[str, list[Any]]) -> list[dict[str, Any]]:
+    if not grid:
+        return []
+    names = list(grid)
+    values = [grid[name] for name in names]
+    return [dict(zip(names, combo, strict=True)) for combo in product(*values)]
