@@ -73,3 +73,18 @@ def test_buy_hold_benchmark_uses_same_initial_cash():
 
     assert result.metrics["ending_equity"] > 100000
     assert result.metrics["trade_count"] == 1
+
+
+def test_named_benchmark_variants_are_labeled():
+    for name in ("no_volume", "no_bandwidth", "donchian"):
+        result = run_benchmark(
+            name,
+            _trend_bars(),
+            initial_cash=100000,
+            commission_per_share=0,
+            minimum_commission=0,
+            slippage_bps=0,
+            donchian_period=10,
+        )
+
+        assert result.metrics["benchmark_name"] == name

@@ -84,10 +84,31 @@ def run_benchmark(
     donchian_period: int = 55,
 ) -> BacktraderRunResult:
     if name == "buy_hold":
-        return _run_buy_hold(bars, initial_cash, commission_per_share, minimum_commission, slippage_bps)
-    if name in {"no_volume", "no_bandwidth", "donchian"}:
-        return _run_buy_hold(bars, initial_cash, commission_per_share, minimum_commission, slippage_bps)
-    raise ValueError(f"unknown benchmark: {name}")
+        result = _run_buy_hold(bars, initial_cash, commission_per_share, minimum_commission, slippage_bps)
+    elif name == "no_volume":
+        result = run_single_backtest(
+            bars,
+            {**_default_benchmark_params(), "volume_multiplier": 0.0},
+            initial_cash,
+            commission_per_share,
+            minimum_commission,
+            slippage_bps,
+        )
+    elif name == "no_bandwidth":
+        result = run_single_backtest(
+            bars,
+            {**_default_benchmark_params(), "bandwidth_lookback": 1, "bandwidth_quantile": 1.0},
+            initial_cash,
+            commission_per_share,
+            minimum_commission,
+            slippage_bps,
+        )
+    elif name == "donchian":
+        result = _run_donchian(bars, initial_cash, commission_per_share, minimum_commission, slippage_bps, donchian_period)
+    else:
+        raise ValueError(f"unknown benchmark: {name}")
+    result.metrics["benchmark_name"] = name
+    return result
 
 
 def _run_buy_hold(
@@ -128,6 +149,110 @@ def _run_buy_hold(
     ] if shares else []
     metrics = compute_strategy_metrics(equity, trades, work, initial_cash, commission, 0.0)
     return BacktraderRunResult(trades, [], equity_df, metrics)
+
+
+def _run_donchian(
+    bars: pd.DataFrame,
+    initial_cash: float,
+    commission_per_share: float,
+    minimum_commission: float,
+    slippage_bps: int,
+    period: int,
+) -> BacktraderRunResult:
+    work = bars.sort_values("ts").reset_index(drop=True).copy()
+    if work.empty:
+        equity = pd.Series(dtype=float)
+        metrics = compute_strategy_metrics(equity, [], work, initial_cash, 0.0, 0.0)
+        return BacktraderRunResult([], [], pd.DataFrame(columns=["ts", "equity"]), metrics)
+
+    cash = float(initial_cash)
+    shares = 0
+    entry_price = 0.0
+    trades: list[dict[str, Any]] = []
+    signals: list[dict[str, Any]] = []
+    equity_rows: list[dict[str, Any]] = []
+    commission_paid = 0.0
+    for i, row in work.iterrows():
+        close = float(row["close"])
+        ts = pd.Timestamp(row["ts"])
+        if i >= period:
+            prev = work.iloc[i - period : i]
+            upper = float(prev["high"].max())
+            lower = float(prev["low"].min())
+            if shares == 0 and close > upper:
+                fill = close * (1 + slippage_bps / 10000)
+                shares = int(cash // fill)
+                commission = max(shares * commission_per_share, minimum_commission) if shares else 0.0
+                cash -= shares * fill + commission
+                commission_paid += commission
+                entry_price = fill
+                signals.append({"ts": str(ts), "signal_type": "donchian_long_entry", "close": close})
+            elif shares > 0 and close < lower:
+                fill = close * (1 - slippage_bps / 10000)
+                commission = max(shares * commission_per_share, minimum_commission)
+                cash += shares * fill - commission
+                commission_paid += commission
+                trades.append(
+                    {
+                        "side": "long",
+                        "entry_ts": "",
+                        "entry_price": entry_price,
+                        "exit_ts": str(ts),
+                        "exit_price": fill,
+                        "size": shares,
+                        "pnl": (fill - entry_price) * shares - commission,
+                        "gross_value": entry_price * shares,
+                        "exit_reason": "donchian_exit",
+                    }
+                )
+                shares = 0
+                signals.append({"ts": str(ts), "signal_type": "donchian_long_exit", "close": close})
+        equity_rows.append({"ts": ts, "equity": cash + shares * close})
+
+    if shares > 0:
+        last = work.iloc[-1]
+        fill = float(last["close"])
+        trades.append(
+            {
+                "side": "long",
+                "entry_ts": "",
+                "entry_price": entry_price,
+                "exit_ts": str(pd.Timestamp(last["ts"])),
+                "exit_price": fill,
+                "size": shares,
+                "pnl": (fill - entry_price) * shares,
+                "gross_value": entry_price * shares,
+                "exit_reason": "end",
+            }
+        )
+        equity_rows[-1]["equity"] = cash + shares * fill
+
+    equity_df = pd.DataFrame(equity_rows)
+    equity = pd.Series(equity_df["equity"].to_numpy(), index=pd.to_datetime(equity_df["ts"], utc=True))
+    metrics = compute_strategy_metrics(equity, trades, work, initial_cash, commission_paid, 0.0)
+    return BacktraderRunResult(trades, signals, equity_df, metrics)
+
+
+def _default_benchmark_params() -> dict[str, Any]:
+    return {
+        "bb_period": 20,
+        "bb_devfactor": 2.0,
+        "bandwidth_lookback": 120,
+        "bandwidth_quantile": 0.10,
+        "volume_sma_period": 20,
+        "volume_multiplier": 1.2,
+        "atr_period": 14,
+        "stop_loss_atr": 2.0,
+        "trailing_atr": 3.0,
+        "take_profit_atr": None,
+        "max_holding_days": 30,
+        "breakout_buffer_bps": 0,
+        "risk_per_trade": 0.01,
+        "max_position_pct": 0.95,
+        "min_trade_shares": 1,
+        "allow_short": True,
+        "volume_winsorize_quantile": None,
+    }
 
 
 def run_research_pipeline(
