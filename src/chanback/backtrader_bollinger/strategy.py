@@ -124,18 +124,20 @@ class BollingerBandwidthStrategy(bt.Strategy):
                         "size": int(abs(order.executed.size)),
                         "pnl": 0.0,
                         "gross_value": float(abs(order.executed.value)),
+                        "entry_commission": float(order.executed.comm),
+                        "exit_commission": 0.0,
                         "holding_days": 0,
                         "exit_reason": "",
                     }
                 )
             elif signal_type and signal_type not in {"long_entry", "short_entry"} and self.trades:
-                self._mark_exit(float(order.executed.price), signal_type)
+                self._mark_exit(float(order.executed.price), signal_type, float(order.executed.comm))
                 self._clear_risk_levels()
         self.order = None
 
     def stop(self):
         if self.position and self.trades and not self.trades[-1]["exit_reason"]:
-            self._mark_exit(float(self.data.close[0]), "end")
+            self._mark_exit(float(self.data.close[0]), "end", 0.0)
 
     def _was_compressed(self) -> bool:
         lookback = int(self.p.bandwidth_lookback)
@@ -273,7 +275,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
     def _append_equity(self, ts: str) -> None:
         self.equity.append({"ts": ts, "equity": float(self.broker.getvalue())})
 
-    def _mark_exit(self, exit_price: float, reason: str) -> None:
+    def _mark_exit(self, exit_price: float, reason: str, exit_commission: float) -> None:
         trade = self.trades[-1]
         exit_ts = self.data.datetime.datetime(0).isoformat()
         entry_price = float(trade["entry_price"])
@@ -282,6 +284,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
             pnl = (entry_price - exit_price) * size
         else:
             pnl = (exit_price - entry_price) * size
+        pnl -= float(trade.get("entry_commission", 0.0)) + float(exit_commission)
         exit_dt = self.data.datetime.datetime(0)
         entry_dt = datetime.fromisoformat(str(trade["entry_ts"]))
         holding_days = (exit_dt - entry_dt).days
@@ -289,6 +292,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
         trade["exit_price"] = float(exit_price)
         trade["exit_reason"] = reason
         trade["pnl"] = float(pnl)
+        trade["exit_commission"] = float(exit_commission)
         trade["holding_days"] = max(int(holding_days), 0)
 
     def _current_atr(self) -> float:
