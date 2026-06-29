@@ -1,8 +1,11 @@
-# 缠论 TSLA 第一阶段回测系统架构
+# ChanBack 回测系统架构
 
 ## 变更概览
 
-本次从零实现 `chanback` Python 包，覆盖数据读取、RTH 过滤、多周期重采样、缠论结构识别、未来函数审计、策略信号、事件驱动回测、指标、报告、CLI、pipeline、monkey 基准与 walk-forward 验证。
+本仓库包含两条相互独立的 TSLA 研究路径：
+
+- 缠论路径：覆盖数据读取、RTH 过滤、多周期重采样、缠论结构识别、未来函数审计、策略信号、自写事件驱动撮合、指标、报告、monkey 基准与 walk-forward 验证。
+- Backtrader 布林带路径：基于 Alpaca Markets 数据和 Backtrader，执行 `BandWidth 低分位 + 上/下轨突破 + 成交量确认` 策略研究，包含参数优化、样本内/验证/样本外/前推划分、基准对比和可复现报告。
 
 ## 模块边界
 
@@ -10,8 +13,64 @@
 - `chanback.chanlun`: 包含处理、分型、笔、中枢、MACD 背驰、多周期视图与审计。
 - `chanback.strategy`: 把 `visible_at(ts)` 的结构快照翻译成带 evidence 的信号。
 - `chanback.backtest`: 事件驱动撮合、交易记录、指标、monkey permutation、walk-forward 与总裁决。
+- `chanback.backtrader_bollinger`: 独立 Backtrader 布林带研究包，包含数据准备、策略、runner、指标、优化和报告输出。
 - `chanback.reporting`: 输出 Plotly HTML 报告。
 - `chanback.pipeline` / `chanback.cli`: 串联 load -> RTH -> resample -> multiframe -> signals -> audit -> engine -> metrics -> report。
+
+## Backtrader TSLA 布林带研究路径
+
+### 变更
+
+新增 `chanback.backtrader_bollinger`，作为独立于缠论 pipeline 的 Backtrader 研究流水线。入口命令是 `chanback run-backtrader-bollinger`，配置文件是 `configs/tsla_backtrader_bollinger.yml`。
+
+### 数据流
+
+```mermaid
+flowchart LR
+  A["AlpacaProvider or Alpaca cache"] --> B["normalize_bars"]
+  B --> C["filter_regular_hours"]
+  C --> D["resample_daily or resample_ohlcv"]
+  D --> E["Backtrader PandasData"]
+  E --> F["BollingerBandwidthStrategy"]
+  F --> G["run_optimization"]
+  G --> H["benchmarks and segment metrics"]
+  H --> I["write_research_outputs"]
+```
+
+实际调用链：
+
+1. `src/chanback/cli.py` 的 `run_backtrader_bollinger_cmd` 读取配置、加载或拉取数据、准备 K 线、运行研究 pipeline，并写出报告。
+2. `src/chanback/backtrader_bollinger/data.py` 的 `load_or_fetch_bars` 复用 `CsvProvider` / `AlpacaProvider`，`prepare_backtrader_bars` 统一 UTC 时间戳、RTH 过滤、日线或目标周期重采样和数据质量诊断。
+3. `src/chanback/backtrader_bollinger/strategy.py` 的 `BollingerBandwidthStrategy` 计算布林轨、BandWidth、成交量确认和出入场信号；信号仅基于已完成 K 线收盘确认。
+4. `src/chanback/backtrader_bollinger/optimize.py` 的 `run_optimization` 只用训练集和验证集选择参数，再输出测试集和前推观察集表现。
+5. `src/chanback/backtrader_bollinger/runner.py` 的 `run_research_pipeline` 汇总主策略、buy-and-hold、无成交量、无 BandWidth 和 Donchian 基准。
+6. `src/chanback/backtrader_bollinger/report.py` 的 `write_research_outputs` 写出 metadata、数据质量、最优参数、优化结果、敏感性、split/segment/benchmark 指标、权益、回撤、交易、信号和 `report.md`。
+
+### 数据与执行约束
+
+- 数据来源限定为 Alpaca Markets 或已缓存的 Alpaca CSV/Parquet；不引入 yfinance、akshare、tushare 等其他数据源。
+- 默认输入周期为 Alpaca `1Min`，默认研究周期为 `1D`；RTH 过滤使用 `exchange-calendars` 的 XNYS 日历。
+- `AlpacaProvider` 支持 `timeframe` 和 `adjustment`，默认 `1Min` 和 `split`，用于记录拆股复权口径。
+- 报告必须记录 symbol、时间范围、K 线周期、数据来源、缓存路径、复权方式、RTH 过滤、成本和滑点。
+- 做空在离线 Backtrader 中可模拟；若配置禁用做空，下轨跌破记录 rejected short signal 或退出多头。
+
+### Backtrader 输出
+
+`run-backtrader-bollinger` 默认输出目录为 `outputs/tsla_backtrader_bollinger`。核心文件包括：
+
+- `metadata.json`
+- `data_quality.csv`
+- `best_params.json`
+- `optimization_results.csv`
+- `sensitivity.csv`
+- `split_metrics.csv`
+- `segment_metrics.csv`
+- `benchmark_metrics.csv`
+- `equity_curve.csv`
+- `drawdown_curve.csv`
+- `trades.csv`
+- `signals.csv`
+- `report.md`
 
 ## 数据流
 
@@ -31,9 +90,13 @@
 - `audit.py` 只能覆盖已知未来函数渗入模式，不能证明绝对无未来函数。
 - pipeline 对结构不足的 smoke fixture 使用 `source=system` 的 bootstrap 信号，以验证真实 engine/metrics/report 链路；正式研究结论必须依赖 strategy 信号和完整 audit。
 - 第一版 `merge_inclusions` 与 `build_pens` 为可审计的保守实现，性能优化需在全量 TSLA 数据上重新评估。
+- Backtrader 布林带路径的样本外结论依赖真实 Alpaca 数据质量；当前测试使用合成数据和缓存文件验证工程行为，不声称 TSLA 实盘收益。
+- Alpaca API 访问需要 `APCA_API_KEY_ID` 和 `APCA_API_SECRET_KEY`；离线复现应使用已缓存的 Alpaca 文件。
+- Backtrader 离线做空不等同于真实 Alpaca 账户可卖空，真实可执行性取决于账户类型、可借券和权限。
 
 ## 证据
 
-- 配置: `pyproject.toml`, `configs/tsla_chanlun.yml`
-- 核心代码: `src/chanback/data/*`, `src/chanback/chanlun/*`, `src/chanback/strategy/chanlun_strategy.py`, `src/chanback/backtest/*`, `src/chanback/pipeline.py`
-- 测试: `tests/data`, `tests/chanlun`, `tests/strategy`, `tests/backtest`, `tests/test_pipeline.py`
+- 配置: `pyproject.toml`, `configs/tsla_chanlun.yml`, `configs/tsla_daily.yml`, `configs/tsla_backtrader_bollinger.yml`
+- 缠论核心代码: `src/chanback/data/*`, `src/chanback/chanlun/*`, `src/chanback/strategy/chanlun_strategy.py`, `src/chanback/backtest/*`, `src/chanback/pipeline.py`
+- Backtrader 核心代码: `src/chanback/backtrader_bollinger/*`, `src/chanback/cli.py`
+- 测试: `tests/data`, `tests/chanlun`, `tests/strategy`, `tests/backtest`, `tests/test_pipeline.py`, `tests/backtrader_bollinger`
