@@ -64,6 +64,9 @@ class BollingerBandwidthStrategy(bt.Strategy):
         self.equity: list[dict[str, Any]] = []
         self.entry_bar: int | None = None
         self.squeeze_armed = False
+        self.initial_stop: float | None = None
+        self.trailing_stop: float | None = None
+        self.take_profit: float | None = None
 
     def next(self):
         ts = self.data.datetime.datetime(0).isoformat()
@@ -107,6 +110,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
             signal_type = order.info.get("signal_type", "")
             if signal_type in {"long_entry", "short_entry"}:
                 self.entry_bar = len(self)
+                self._set_risk_levels(signal_type, float(order.executed.price))
                 self.trades.append(
                     {
                         "side": "long" if signal_type == "long_entry" else "short",
@@ -121,8 +125,9 @@ class BollingerBandwidthStrategy(bt.Strategy):
                         "exit_reason": "",
                     }
                 )
-            elif signal_type.endswith("_exit") and self.trades:
+            elif signal_type and signal_type not in {"long_entry", "short_entry"} and self.trades:
                 self._mark_exit(float(order.executed.price), signal_type)
+                self._clear_risk_levels()
         self.order = None
 
     def stop(self):
@@ -164,25 +169,70 @@ class BollingerBandwidthStrategy(bt.Strategy):
         self.order.addinfo(signal_type="short_entry")
 
     def _maybe_exit(self, ts: str, close: float, mid: float) -> None:
-        if self.position.size > 0 and close < mid:
-            self._record_signal(ts, "long_exit", close, 0.0, "close fell below middle band")
-            self.order = self.close()
-            self.order.addinfo(signal_type="long_exit")
-            return
-        if self.position.size < 0 and close > mid:
-            self._record_signal(ts, "short_exit", close, 0.0, "close rose above middle band")
-            self.order = self.close()
-            self.order.addinfo(signal_type="short_exit")
-            return
+        if self.position.size > 0:
+            self._update_long_trailing_stop(close)
+            if self.initial_stop is not None and close <= self.initial_stop:
+                self._submit_exit(ts, "long_stop", close, "close hit ATR initial stop")
+                return
+            if self.trailing_stop is not None and close <= self.trailing_stop:
+                self._submit_exit(ts, "long_trailing_stop", close, "close hit ATR trailing stop")
+                return
+            if self.take_profit is not None and close >= self.take_profit:
+                self._submit_exit(ts, "long_take_profit", close, "close hit ATR take profit")
+                return
+            if close < mid:
+                self._submit_exit(ts, "long_exit", close, "close fell below middle band")
+                return
+        if self.position.size < 0:
+            self._update_short_trailing_stop(close)
+            if self.initial_stop is not None and close >= self.initial_stop:
+                self._submit_exit(ts, "short_stop", close, "close hit ATR initial stop")
+                return
+            if self.trailing_stop is not None and close >= self.trailing_stop:
+                self._submit_exit(ts, "short_trailing_stop", close, "close hit ATR trailing stop")
+                return
+            if self.take_profit is not None and close <= self.take_profit:
+                self._submit_exit(ts, "short_take_profit", close, "close hit ATR take profit")
+                return
+            if close > mid:
+                self._submit_exit(ts, "short_exit", close, "close rose above middle band")
+                return
         if self.entry_bar is not None and len(self) - self.entry_bar >= int(self.p.max_holding_days):
             exit_type = "long_exit" if self.position.size > 0 else "short_exit"
-            self._record_signal(ts, exit_type, close, 0.0, "max holding days")
-            self.order = self.close()
-            self.order.addinfo(signal_type=exit_type)
+            self._submit_exit(ts, exit_type, close, "max holding days")
+
+    def _submit_exit(self, ts: str, signal_type: str, close: float, reason: str) -> None:
+        self._record_signal(ts, signal_type, close, 0.0, reason)
+        self.order = self.close()
+        self.order.addinfo(signal_type=signal_type)
+
+    def _set_risk_levels(self, signal_type: str, entry_price: float) -> None:
+        atr = self._current_atr()
+        stop_atr = float(self.p.stop_loss_atr or 0)
+        trailing_atr = float(self.p.trailing_atr or 0)
+        take_profit_atr = self.p.take_profit_atr
+        if atr <= 0:
+            return
+        if signal_type == "long_entry":
+            self.initial_stop = entry_price - atr * stop_atr if stop_atr > 0 else None
+            self.trailing_stop = entry_price - atr * trailing_atr if trailing_atr > 0 else None
+            self.take_profit = entry_price + atr * float(take_profit_atr) if take_profit_atr is not None else None
+        else:
+            self.initial_stop = entry_price + atr * stop_atr if stop_atr > 0 else None
+            self.trailing_stop = entry_price + atr * trailing_atr if trailing_atr > 0 else None
+            self.take_profit = entry_price - atr * float(take_profit_atr) if take_profit_atr is not None else None
 
     def _position_size(self, close: float) -> int:
-        budget = self.broker.getvalue() * float(self.p.max_position_pct)
-        return int(budget // close) if close > 0 else 0
+        if close <= 0:
+            return 0
+        max_budget = self.broker.getvalue() * float(self.p.max_position_pct)
+        max_size = int(max_budget // close)
+        risk_per_share = self._current_atr() * float(self.p.stop_loss_atr or 0)
+        if risk_per_share > 0:
+            risk_budget = self.broker.getvalue() * float(self.p.risk_per_trade)
+            risk_size = int(risk_budget // risk_per_share)
+            return max(0, min(max_size, risk_size))
+        return max_size
 
     def _record_signal(self, ts: str, signal_type: str, close: float, bandwidth: float, reason: str) -> None:
         self.signals.append(
@@ -220,3 +270,30 @@ class BollingerBandwidthStrategy(bt.Strategy):
         trade["exit_reason"] = reason
         trade["pnl"] = float(pnl)
         trade["holding_days"] = max(int(holding_days), 0)
+
+    def _current_atr(self) -> float:
+        value = float(self.atr[0])
+        if not np.isfinite(value):
+            return 0.0
+        return max(value, 0.0)
+
+    def _update_long_trailing_stop(self, close: float) -> None:
+        atr = self._current_atr()
+        trailing_atr = float(self.p.trailing_atr or 0)
+        if atr <= 0 or trailing_atr <= 0:
+            return
+        candidate = close - atr * trailing_atr
+        self.trailing_stop = candidate if self.trailing_stop is None else max(self.trailing_stop, candidate)
+
+    def _update_short_trailing_stop(self, close: float) -> None:
+        atr = self._current_atr()
+        trailing_atr = float(self.p.trailing_atr or 0)
+        if atr <= 0 or trailing_atr <= 0:
+            return
+        candidate = close + atr * trailing_atr
+        self.trailing_stop = candidate if self.trailing_stop is None else min(self.trailing_stop, candidate)
+
+    def _clear_risk_levels(self) -> None:
+        self.initial_stop = None
+        self.trailing_stop = None
+        self.take_profit = None

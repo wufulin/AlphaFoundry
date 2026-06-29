@@ -28,6 +28,14 @@ def _breakout_bars(direction: str = "long", volume_ok: bool = True) -> pd.DataFr
     return pd.DataFrame(rows)
 
 
+def _breakout_then_drop_bars() -> pd.DataFrame:
+    bars = _breakout_bars("long", True)
+    for i in range(75, len(bars)):
+        close = 80.0 - (i - 75)
+        bars.loc[i, ["open", "high", "low", "close"]] = [close, close + 1, close - 1, close]
+    return bars
+
+
 def _params(**overrides):
     params = {
         "bb_period": 20,
@@ -123,3 +131,18 @@ def test_closed_trade_records_pnl_and_holding_days():
     assert closed
     assert closed[0]["pnl"] != 0
     assert closed[0]["holding_days"] >= 1
+
+
+def test_atr_stop_records_stop_exit():
+    result = run_single_backtest(
+        _breakout_then_drop_bars(),
+        _params(max_holding_days=60, stop_loss_atr=0.5, trailing_atr=0.5),
+        initial_cash=100000,
+        commission_per_share=0,
+        minimum_commission=0,
+        slippage_bps=0,
+    )
+
+    exit_reasons = {trade["exit_reason"] for trade in result.trades if trade["exit_reason"]}
+
+    assert exit_reasons & {"long_stop", "long_trailing_stop"}
