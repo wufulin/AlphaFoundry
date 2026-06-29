@@ -84,6 +84,7 @@ def test_prepare_backtrader_bars_filters_rth_and_resamples_daily():
     assert quality.symbol == "TSLA"
     assert quality.rth_only is True
     assert quality.duplicate_timestamps == 0
+    assert quality.missing_trading_days == 0
 
 
 def test_load_or_fetch_reads_cache_without_network(tmp_path: Path):

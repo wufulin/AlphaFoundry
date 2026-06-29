@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import pandas as pd
+import exchange_calendars as xcals
 
 from chanback.backtrader_bollinger.config import DataConfig
 from chanback.data.calendar import filter_regular_hours
@@ -21,6 +22,7 @@ class DataQuality:
     bar_count: int
     duplicate_timestamps: int
     null_ohlcv_cells: int
+    missing_trading_days: int
     rth_only: bool
     input_timeframe: str
     target_timeframe: str
@@ -114,6 +116,7 @@ def _quality(df: pd.DataFrame, symbol: str, duplicate_timestamps: int, data_conf
         bar_count=int(len(df)),
         duplicate_timestamps=duplicate_timestamps,
         null_ohlcv_cells=null_ohlcv,
+        missing_trading_days=_missing_trading_days(df),
         rth_only=data_config.rth_only,
         input_timeframe=data_config.input_timeframe,
         target_timeframe=data_config.target_timeframe,
@@ -126,3 +129,19 @@ def _is_daily(timeframe: str) -> bool:
 
 def _is_intraday(timeframe: str) -> bool:
     return not _is_daily(timeframe)
+
+
+def _missing_trading_days(df: pd.DataFrame) -> int:
+    if df.empty:
+        return 0
+    ts = pd.to_datetime(df["ts"], utc=True)
+    start = ts.min().date().isoformat()
+    end = ts.max().date().isoformat()
+    calendar = xcals.get_calendar("XNYS")
+    expected = calendar.sessions_in_range(start, end)
+    if "trading_date" in df:
+        observed = set(pd.to_datetime(df["trading_date"]).dt.date)
+    else:
+        observed = set(ts.dt.tz_convert("America/New_York").dt.date)
+    expected_dates = {session.date() for session in expected}
+    return len(expected_dates - observed)
