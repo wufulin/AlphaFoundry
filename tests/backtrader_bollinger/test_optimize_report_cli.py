@@ -1,5 +1,6 @@
 import pandas as pd
 import yaml
+import json
 from typer.testing import CliRunner
 
 from chanback.cli import app
@@ -130,6 +131,11 @@ def test_cli_runs_from_cached_alpaca_file(tmp_path):
     assert (out / "metadata.json").exists()
     assert (out / "best_params.json").exists()
     assert (out / "report.md").exists()
+    metadata = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
+    assert metadata["slippage_bps"] == 0
+    assert metadata["allow_short"] is True
+    assert "volume_winsorize_quantile" in metadata
+    assert metadata["stop_loss_atr"] == 2.0
 
 
 def _small_config() -> dict:
