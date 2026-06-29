@@ -106,3 +106,20 @@ def test_volume_filter_blocks_breakout():
 
     assert result.trades == []
     assert any(s["signal_type"] == "volume_rejected" for s in result.signals)
+
+
+def test_closed_trade_records_pnl_and_holding_days():
+    result = run_single_backtest(
+        _breakout_bars("long", True),
+        _params(max_holding_days=3),
+        initial_cash=100000,
+        commission_per_share=0,
+        minimum_commission=0,
+        slippage_bps=0,
+    )
+
+    closed = [trade for trade in result.trades if trade["exit_reason"]]
+
+    assert closed
+    assert closed[0]["pnl"] != 0
+    assert closed[0]["holding_days"] >= 1

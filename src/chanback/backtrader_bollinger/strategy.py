@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import backtrader as bt
@@ -116,14 +117,17 @@ class BollingerBandwidthStrategy(bt.Strategy):
                         "size": int(abs(order.executed.size)),
                         "pnl": 0.0,
                         "gross_value": float(abs(order.executed.value)),
+                        "holding_days": 0,
                         "exit_reason": "",
                     }
                 )
             elif signal_type.endswith("_exit") and self.trades:
-                self.trades[-1]["exit_ts"] = self.data.datetime.datetime(0).isoformat()
-                self.trades[-1]["exit_price"] = float(order.executed.price)
-                self.trades[-1]["exit_reason"] = signal_type
+                self._mark_exit(float(order.executed.price), signal_type)
         self.order = None
+
+    def stop(self):
+        if self.position and self.trades and not self.trades[-1]["exit_reason"]:
+            self._mark_exit(float(self.data.close[0]), "end")
 
     def _was_compressed(self) -> bool:
         lookback = int(self.p.bandwidth_lookback)
@@ -198,3 +202,21 @@ class BollingerBandwidthStrategy(bt.Strategy):
 
     def _append_equity(self, ts: str) -> None:
         self.equity.append({"ts": ts, "equity": float(self.broker.getvalue())})
+
+    def _mark_exit(self, exit_price: float, reason: str) -> None:
+        trade = self.trades[-1]
+        exit_ts = self.data.datetime.datetime(0).isoformat()
+        entry_price = float(trade["entry_price"])
+        size = int(trade["size"])
+        if trade["side"] == "short":
+            pnl = (entry_price - exit_price) * size
+        else:
+            pnl = (exit_price - entry_price) * size
+        exit_dt = self.data.datetime.datetime(0)
+        entry_dt = datetime.fromisoformat(str(trade["entry_ts"]))
+        holding_days = (exit_dt - entry_dt).days
+        trade["exit_ts"] = exit_ts
+        trade["exit_price"] = float(exit_price)
+        trade["exit_reason"] = reason
+        trade["pnl"] = float(pnl)
+        trade["holding_days"] = max(int(holding_days), 0)
