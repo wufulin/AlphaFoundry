@@ -38,10 +38,16 @@ def run_single_backtest(
     strategies = cerebro.run()
     strategy = strategies[0]
     equity = pd.DataFrame(strategy.equity)
+    equity_series = (
+        pd.Series(equity["equity"].to_numpy(), index=pd.to_datetime(equity["ts"], utc=True))
+        if not equity.empty
+        else pd.Series(dtype=float)
+    )
+    metrics = compute_strategy_metrics(equity_series, list(strategy.trades), bars, initial_cash, 0.0, 0.0)
     metrics = {
+        **metrics,
         "initial_cash": float(initial_cash),
         "ending_equity": float(cerebro.broker.getvalue()),
-        "trade_count": len(strategy.trades),
     }
     return BacktraderRunResult(
         trades=list(strategy.trades),
