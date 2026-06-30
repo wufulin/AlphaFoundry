@@ -19,6 +19,25 @@ def test_csv_provider_normalizes_fixture(tmp_path: Path):
     assert out.iloc[0]["adjusted"] is True
 
 
+def test_csv_provider_filters_timezone_aware_parquet_with_string_bounds(tmp_path: Path):
+    src = tmp_path / "bars.parquet"
+    pd.DataFrame(
+        {
+            "symbol": ["TSLA", "TSLA", "TSLA"],
+            "ts": pd.to_datetime(["2024-01-01T21:00:00Z", "2024-01-02T21:00:00Z", "2024-01-03T21:00:00Z"], utc=True),
+            "open": [1, 2, 3],
+            "high": [1, 2, 3],
+            "low": [1, 2, 3],
+            "close": [1, 2, 3],
+            "volume": [10, 20, 30],
+        }
+    ).to_parquet(src)
+
+    out = CsvProvider(src).fetch_bars("TSLA", "2024-01-02", "2024-01-03")
+
+    assert out["close"].tolist() == [2]
+
+
 def test_fetch_data_cli_csv_roundtrip(tmp_path: Path):
     src = tmp_path / "bars.csv"
     dst = tmp_path / "out.parquet"

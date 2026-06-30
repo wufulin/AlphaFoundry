@@ -33,7 +33,7 @@ def build_markdown_report(payload: dict) -> str:
     benchmark_metrics = payload.get("benchmark_metrics", [])
     test_sharpe = payload.get("test_sharpe", "")
     test_excess = payload.get("test_excess_return", "")
-    conclusion = _conclusion(test_sharpe, test_excess)
+    conclusion = _conclusion(split_metrics, test_sharpe, test_excess)
     return "\n".join(
         [
             "# Backtrader TSLA Bollinger Research",
@@ -98,14 +98,32 @@ def _markdown_rows(rows, label: str) -> str:
     return "\n".join(lines)
 
 
-def _conclusion(test_sharpe, test_excess) -> str:
-    try:
-        improved = float(test_sharpe) > 0 and float(test_excess) > 0
-    except (TypeError, ValueError):
-        improved = False
-    if improved:
-        return "The selected parameters improved out-of-sample risk-adjusted excess return after costs in this run."
+def _conclusion(split_metrics, test_sharpe="", test_excess="") -> str:
+    oos_rows = [row for row in _rows(split_metrics) if row.get("split") in {"test", "forward"}]
+    if not oos_rows and test_sharpe != "" and test_excess != "":
+        oos_rows = [{"split": "test", "sharpe": test_sharpe, "excess_return": test_excess}]
+    passed = [
+        row.get("split", "row")
+        for row in oos_rows
+        if _to_float(row.get("sharpe")) > 0 and _to_float(row.get("excess_return")) > 0
+    ]
+    failed = [row.get("split", "row") for row in oos_rows if row.get("split", "row") not in passed]
+    if oos_rows and not failed:
+        return "The selected parameters produced positive Sharpe and positive excess return versus buy-and-hold across the out-of-sample splits in this run."
+    if passed:
+        return (
+            "The selected parameters were mixed out-of-sample: "
+            f"{', '.join(passed)} passed the positive Sharpe and excess-return check, "
+            f"but {', '.join(failed)} did not. Treat this as a research candidate, not a durable edge yet."
+        )
     return "The selected parameters did not prove a positive out-of-sample risk-adjusted excess return in this run; inspect benchmark and sensitivity outputs before further tuning."
+
+
+def _to_float(value) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _jsonable(value):
