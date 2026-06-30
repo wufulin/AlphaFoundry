@@ -40,11 +40,11 @@ flowchart LR
 实际调用链：
 
 1. `src/chanback/cli.py` 的 `run_backtrader_bollinger_cmd` 读取配置、加载或拉取数据、准备 K 线、运行研究 pipeline，并写出报告。
-2. `src/chanback/backtrader_bollinger/data.py` 的 `load_or_fetch_bars` 复用 `CsvProvider` / `AlpacaProvider`，`prepare_backtrader_bars` 统一 UTC 时间戳、RTH 过滤、日线或目标周期重采样和数据质量诊断。
+2. `src/chanback/backtrader_bollinger/data.py` 的 `load_or_fetch_bars` 复用 `CsvProvider` / `AlpacaProvider`，`prepare_backtrader_bars` 统一 UTC 时间戳、RTH 过滤、日线或目标周期重采样和数据质量诊断；缓存 CSV/Parquet 的 `start` / `end` 过滤在 `CsvProvider` 内统一转成 UTC 时间戳后比较。
 3. `src/chanback/backtrader_bollinger/strategy.py` 的 `BollingerBandwidthStrategy` 计算布林轨、BandWidth、成交量确认、ATR 止损/移动止损、风险预算仓位和出入场信号；信号仅基于已完成 K 线收盘确认。
 4. `src/chanback/backtrader_bollinger/optimize.py` 的 `run_optimization` 只用训练集和验证集选择参数，再输出测试集和前推观察集表现。
 5. `src/chanback/backtrader_bollinger/runner.py` 的 `run_research_pipeline` 汇总主策略、buy-and-hold、无成交量、无 BandWidth 和 Donchian 基准。
-6. `src/chanback/backtrader_bollinger/report.py` 的 `write_research_outputs` 写出 metadata、数据质量、最优参数、优化结果、敏感性、split/segment/benchmark 指标、权益、回撤、交易、信号和 `report.md`。
+6. `src/chanback/backtrader_bollinger/report.py` 的 `write_research_outputs` 写出 metadata、数据质量、最优参数、优化结果、敏感性、split/segment/benchmark 指标、权益、回撤、交易、信号和 `report.md`；`report.md` 的最终结论同时检查 test 与 forward 分段的 Sharpe 和相对买入持有超额收益。
 
 ### 数据与执行约束
 
