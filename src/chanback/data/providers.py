@@ -19,10 +19,11 @@ class CsvProvider:
     def fetch_bars(self, symbol: str, start: str | None, end: str | None) -> pd.DataFrame:
         df = pd.read_parquet(self.input_path) if self.input_path.suffix == ".parquet" else pd.read_csv(self.input_path, parse_dates=["ts"])
         df = df[df["symbol"] == symbol]
+        ts = pd.to_datetime(df["ts"], utc=True)
         if start is not None:
-            df = df[pd.to_datetime(df["ts"], utc=True) >= pd.Timestamp(start)]
+            df = df[ts >= _utc_timestamp(start)]
         if end is not None:
-            df = df[pd.to_datetime(df["ts"], utc=True) <= pd.Timestamp(end)]
+            df = df[pd.to_datetime(df["ts"], utc=True) <= _utc_timestamp(end)]
         return _normalize(df)
 
 
@@ -82,6 +83,13 @@ def _normalize(df: pd.DataFrame) -> pd.DataFrame:
     out["source"] = "provider"
     out["adjusted"] = pd.Series([True] * len(out), dtype=object)
     return out
+
+
+def _utc_timestamp(value: str) -> pd.Timestamp:
+    timestamp = pd.Timestamp(value)
+    if timestamp.tzinfo is None:
+        return timestamp.tz_localize("UTC")
+    return timestamp.tz_convert("UTC")
 
 
 def _alpaca_timeframe(value: str):

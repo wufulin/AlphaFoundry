@@ -5,7 +5,7 @@ from typer.testing import CliRunner
 
 from chanback.cli import app
 from chanback.backtrader_bollinger.optimize import choose_best_params, split_bars
-from chanback.backtrader_bollinger.report import write_research_outputs
+from chanback.backtrader_bollinger.report import build_markdown_report, write_research_outputs
 
 
 def _multi_year_bars() -> pd.DataFrame:
@@ -103,6 +103,24 @@ def test_write_research_outputs_creates_required_files(tmp_path):
         "report.md",
     ):
         assert (tmp_path / name).exists()
+
+
+def test_markdown_report_flags_mixed_forward_performance():
+    report = build_markdown_report(
+        {
+            "metadata": {"symbol": "TSLA", "target_timeframe": "1D"},
+            "best_params": {"params_id": "p0000"},
+            "split_metrics": [
+                {"split": "test", "sharpe": 0.8, "excess_return": 0.39},
+                {"split": "forward", "sharpe": 0.47, "excess_return": -0.49},
+            ],
+            "benchmark_metrics": [],
+        }
+    )
+
+    assert "mixed out-of-sample" in report
+    assert "forward" in report
+    assert "improved out-of-sample" not in report
 
 
 def test_cli_runs_from_cached_alpaca_file(tmp_path):
