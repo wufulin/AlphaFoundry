@@ -328,7 +328,15 @@ def test_factor_cli_runs_from_cached_alpaca_file(tmp_path):
     assert res.exit_code == 0, res.output
     profile = json.loads((out / "best_factor_profile.json").read_text(encoding="utf-8"))
     metadata = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
-    assert profile["selected_profile"] in {"baseline", "long_only"}
+    assert profile["selected_profile"] in {
+        "baseline",
+        "long_only",
+        "short_trend_gate",
+        "directional_trend_gate",
+        "volume_off",
+        "volume_zscore_0",
+        "volume_zscore_05",
+    }
     assert metadata["experiment_type"] == "governed_factor_whitelist"
     assert metadata["llm_used"] is False
     assert (out / "experiment_manifest.json").exists()
@@ -377,7 +385,15 @@ def _small_config() -> dict:
                 "volume_sma_period": 20,
                 "volume_multiplier": 1.2,
             },
-            "profiles": ["baseline", "long_only"],
+            "profiles": [
+                "baseline",
+                "long_only",
+                "short_trend_gate",
+                "directional_trend_gate",
+                "volume_off",
+                "volume_zscore_0",
+                "volume_zscore_05",
+            ],
         },
         "benchmarks": {
             "run_buy_hold": True,

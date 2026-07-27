@@ -88,8 +88,10 @@ The control protocol is documented in
 
 Stage three adds a locked research protocol before any LLM integration. The
 factor command now enforces candidate and hypothesis budgets, tests paired
-development-period incremental returns with a moving-block bootstrap, and
-applies Holm-Bonferroni familywise correction before revealing holdouts.
+development-period incremental returns with a moving-block bootstrap, and applies
+Holm-Bonferroni familywise correction before revealing holdouts. The command must
+run the exact seven-profile registered family; a YAML subset is rejected rather
+than treated as a smaller statistical family.
 
 ```sh
 chanback run-backtrader-bollinger-factors \
@@ -101,7 +103,9 @@ chanback run-backtrader-bollinger-factors \
 ```
 
 The append-only JSONL ledger locks the candidate family for a development-data
-fingerprint. Exact reruns are replications and do not consume a second search
-budget; candidate, configuration, or protocol drift is rejected. Holdout
-metrics are deliberately omitted from ledger events. The decision is documented
+fingerprint and a hash of the complete statistical protocol. Input rows are
+canonicalized before fingerprinting. Exact reruns are replications and do not
+consume a second search budget; candidate, configuration, or protocol drift is
+rejected. Holdout metrics are deliberately omitted from ledger events. The
+decision is documented
 in `docs/adr/0003-factor-research-governance.md`.
