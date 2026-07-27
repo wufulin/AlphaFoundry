@@ -5,7 +5,7 @@
 本仓库包含两条相互独立的 TSLA 研究路径：
 
 - 缠论路径：覆盖数据读取、RTH 过滤、多周期重采样、缠论结构识别、未来函数审计、策略信号、自写事件驱动撮合、指标、报告、monkey 基准与 walk-forward 验证。
-- Backtrader 布林带路径：基于 Alpaca Markets 数据和 Backtrader，执行 `BandWidth 低分位 + 上/下轨突破 + 成交量确认` 策略研究，包含参数优化、受控因子实验、样本内/验证/样本外/前推划分、基准对比和可复现报告。
+- Backtrader 布林带路径：基于 Alpaca Markets 数据和 Backtrader，执行 `BandWidth 低分位 + 上/下轨突破 + 成交量确认` 策略研究，包含参数优化、受控因子实验、研究治理账本、多重检验、样本内/验证/样本外/前推划分、基准对比和可复现报告。
 
 ## 模块边界
 
@@ -13,7 +13,7 @@
 - `chanback.chanlun`: 包含处理、分型、笔、中枢、MACD 背驰、多周期视图与审计。
 - `chanback.strategy`: 把 `visible_at(ts)` 的结构快照翻译成带 evidence 的信号。
 - `chanback.backtest`: 事件驱动撮合、交易记录、指标、monkey permutation、walk-forward 与总裁决。
-- `chanback.backtrader_bollinger`: 独立 Backtrader 布林带研究包，包含数据准备、策略、runner、指标、参数优化、受控因子实验和报告输出。
+- `chanback.backtrader_bollinger`: 独立 Backtrader 布林带研究包，包含数据准备、策略、runner、指标、参数优化、受控因子实验、研究治理和报告输出。
 - `chanback.reporting`: 输出 Plotly HTML 报告。
 - `chanback.pipeline` / `chanback.cli`: 串联 load -> RTH -> resample -> multiframe -> signals -> audit -> engine -> metrics -> report。
 
@@ -78,6 +78,28 @@ flowchart LR
 
 实验输出包括 `factor_library.json`、`best_factor_profile.json`、开发集候选表、最终选择与基线的分段指标、增量指标、成本压力、权益、交易、信号和报告。相关决策见 `docs/adr/0002-controlled-factor-whitelist.md`。
 
+### 阶段三：研究治理与多重检验
+
+`governance.py` 固化 `stage3-v1` 协议：7 个候选、5 个非基线假设、每个假设最多 2 个变体、2,000 次 20 日移动区块 bootstrap，以及家族错误率 `0.10` 的 Holm-Bonferroni 校正。profile 通过假设 ID 与行为指纹去重，预算和统计参数不能由 YAML 放宽。
+
+```mermaid
+flowchart LR
+  A["Development data fingerprint"] --> B["Lock candidate family in JSONL ledger"]
+  B --> C["Run train and validation candidates"]
+  C --> D["Robust rank and incremental gates"]
+  C --> E["Paired moving-block bootstrap"]
+  E --> F["Holm familywise correction"]
+  D --> G["Joint promotion decision"]
+  F --> G
+  G --> H["Freeze winner or revert baseline"]
+  H --> I["Reveal selected and baseline holdouts"]
+  I --> J["Append redacted completion event"]
+```
+
+`governed_experiment.py` 在留出集运行前完成稳健门槛和多重检验。`volume_zscore_05` 在真实缓存上仍赢得稳健排名，但 Holm 校正后 p 值为 `1.0`，因此回退基线。
+
+CLI 的 `--ledger` 指向追加式 JSONL 账本。第一次登记消耗并锁定预算；相同实验重跑记为 replication；同一开发数据下修改候选、配置或协议会失败。账本完成事件不保存 test/forward 收益，未来 LLM 可读取该脱敏控制面而不能接触留出集。决策见 `docs/adr/0003-factor-research-governance.md`。
+
 ### 数据与执行约束
 
 - 数据来源限定为 Alpaca Markets 或已缓存的 Alpaca CSV/Parquet；不引入 yfinance、akshare、tushare 等其他数据源。
@@ -107,9 +129,13 @@ flowchart LR
 
 `run-backtrader-bollinger-factors` 默认输出目录为 `outputs/tsla_backtrader_bollinger_factors`，核心文件包括：
 
+- `experiment_manifest.json`
+- `search_budget.json`
+- `ledger_event.json`
 - `factor_library.json`
 - `best_factor_profile.json`
 - `factor_development_results.csv`
+- `multiplicity_results.csv`
 - `selected_split_metrics.csv`
 - `baseline_split_metrics.csv`
 - `incremental_split_metrics.csv`
@@ -138,7 +164,7 @@ flowchart LR
 - pipeline 对结构不足的 smoke fixture 使用 `source=system` 的 bootstrap 信号，以验证真实 engine/metrics/report 链路；正式研究结论必须依赖 strategy 信号和完整 audit。
 - 第一版 `merge_inclusions` 与 `build_pens` 为可审计的保守实现，性能优化需在全量 TSLA 数据上重新评估。
 - Backtrader 布林带路径的样本外结论依赖真实 Alpaca 数据质量；当前测试使用合成数据和缓存文件验证工程行为，不声称 TSLA 实盘收益。
-- beta 调整指标使用零无风险利率和线性单因子近似，适合分离低仓位与方向暴露，但不能替代后续的市场状态因子、多重检验控制和真正未观察的纸面交易锁箱。
+- beta 调整指标使用零无风险利率和线性单因子近似，适合分离低仓位与方向暴露。移动区块 bootstrap 与 Holm 校正控制当前候选家族的开发期多重比较，但不能替代市场状态因子、假设选择偏差修正和真正未观察的纸面交易锁箱。
 - `2022-2026` 的历史结果已经被研究过程观察，只能作为历史稳健性证据，不能重新声明为全新的未触碰样本外数据。
 - Alpaca API 访问需要 `APCA_API_KEY_ID` 和 `APCA_API_SECRET_KEY`；离线复现应使用已缓存的 Alpaca 文件。
 - Backtrader 离线做空不等同于真实 Alpaca 账户可卖空，真实可执行性取决于账户类型、可借券和权限。
@@ -148,5 +174,5 @@ flowchart LR
 - 配置: `pyproject.toml`, `configs/tsla_chanlun.yml`, `configs/tsla_daily.yml`, `configs/tsla_backtrader_bollinger.yml`
 - 缠论核心代码: `src/chanback/data/*`, `src/chanback/chanlun/*`, `src/chanback/strategy/chanlun_strategy.py`, `src/chanback/backtest/*`, `src/chanback/pipeline.py`
 - Backtrader 核心代码: `src/chanback/backtrader_bollinger/*`, `src/chanback/cli.py`
-- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`, `docs/adr/0002-controlled-factor-whitelist.md`
+- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`, `docs/adr/0002-controlled-factor-whitelist.md`, `docs/adr/0003-factor-research-governance.md`
 - 测试: `tests/data`, `tests/chanlun`, `tests/strategy`, `tests/backtest`, `tests/test_pipeline.py`, `tests/backtrader_bollinger`

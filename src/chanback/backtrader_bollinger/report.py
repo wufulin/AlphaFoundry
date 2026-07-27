@@ -32,6 +32,12 @@ def write_factor_outputs(payload: dict, output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     _write_json(output_dir / "metadata.json", payload.get("metadata", {}))
+    _write_json(
+        output_dir / "experiment_manifest.json",
+        payload.get("experiment_manifest", {}),
+    )
+    _write_json(output_dir / "search_budget.json", payload.get("search_budget", {}))
+    _write_json(output_dir / "ledger_event.json", payload.get("ledger_event", {}))
     _write_json(output_dir / "factor_library.json", payload.get("factor_library", []))
     _write_json(output_dir / "best_factor_profile.json", payload.get("best_factor_profile", {}))
     _write_table(output_dir / "data_quality.csv", payload.get("data_quality", []))
@@ -44,6 +50,10 @@ def write_factor_outputs(payload: dict, output_dir: Path) -> None:
     _write_table(
         output_dir / "incremental_split_metrics.csv",
         payload.get("incremental_split_metrics", []),
+    )
+    _write_table(
+        output_dir / "multiplicity_results.csv",
+        payload.get("multiplicity_results", []),
     )
     _write_table(output_dir / "cost_sensitivity.csv", payload.get("cost_sensitivity", []))
     _write_table(output_dir / "equity_curve.csv", payload.get("equity_curve", []))
@@ -98,7 +108,12 @@ def build_markdown_report(payload: dict) -> str:
 
 def build_factor_markdown_report(payload: dict) -> str:
     metadata = payload.get("metadata", {})
+    manifest = payload.get("experiment_manifest", {})
+    budget = payload.get("search_budget", {})
+    ledger = payload.get("ledger_event", {})
     profile = payload.get("best_factor_profile", {})
+    winner_multiplicity = profile.get("multiplicity", {})
+    multiplicity_results = payload.get("multiplicity_results", [])
     selected_metrics = payload.get("selected_split_metrics", [])
     baseline_metrics = payload.get("baseline_split_metrics", [])
     incremental_metrics = payload.get("incremental_split_metrics", [])
@@ -116,9 +131,13 @@ def build_factor_markdown_report(payload: dict) -> str:
             "",
             "## Protocol",
             f"- Symbol: {metadata.get('symbol', '')}",
+            f"- Experiment ID: `{manifest.get('experiment_id', '')}`",
+            f"- Protocol: `{manifest.get('protocol_version', '')}`",
             "- Bollinger parameters: frozen from stage one.",
             "- Selection data: train (2015-2019) and validation (2020-2021) only.",
             "- Candidate source: static factor whitelist; no LLM, generated formula, or code mutation.",
+            f"- Search budget: {budget.get('candidate_count', 0)}/{budget.get('candidate_limit', 0)} candidates, {budget.get('non_control_hypothesis_count', 0)}/{budget.get('non_control_hypothesis_limit', 0)} non-control hypotheses.",
+            f"- Multiplicity: Holm-Bonferroni at familywise alpha={winner_multiplicity.get('familywise_alpha', '')}, using paired moving-block bootstrap.",
             "- Test (2022-2023) and forward (2024-2026) are revealed only after selection.",
             "- These historical holdouts have already been observed in the broader research process and are not a fresh lockbox.",
             "",
@@ -126,7 +145,18 @@ def build_factor_markdown_report(payload: dict) -> str:
             decision,
             f"- Development rank winner: `{profile.get('rank_winner', '')}`",
             f"- Final selected profile: `{profile.get('selected_profile', '')}`",
+            f"- Winner raw p-value: {winner_multiplicity.get('raw_p_value', '')}",
+            f"- Winner Holm-adjusted p-value: {winner_multiplicity.get('holm_adjusted_p_value', '')}",
+            f"- Winner passed multiplicity gate: {winner_multiplicity.get('reject_incremental_null', False)}",
             reason_lines,
+            "",
+            "## Multiplicity Results",
+            _markdown_multiplicity_rows(multiplicity_results),
+            "",
+            "## Ledger",
+            f"- Registration: {ledger.get('registration', {}).get('registration_type', '')}",
+            f"- Budget consumed: {ledger.get('registration', {}).get('budget_consumed', '')}",
+            "- Holdout metrics are redacted from the append-only ledger.",
             "",
             "## Selected Split Performance",
             _markdown_rows(selected_metrics, "split"),
@@ -183,6 +213,18 @@ def _markdown_rows(rows, label: str) -> str:
             f"annualized_alpha={alpha}, beta_adjusted_ir={beta_ir}, slippage_bps={cost}"
         )
     return "\n".join(lines)
+
+
+def _markdown_multiplicity_rows(rows) -> str:
+    data = _rows(rows)
+    if not data:
+        return "- No rows."
+    return "\n".join(
+        f"- {row.get('profile_id', 'row')}: raw_p={row.get('raw_p_value', '')}, "
+        f"holm_p={row.get('holm_adjusted_p_value', '')}, "
+        f"reject={row.get('reject_incremental_null', False)}"
+        for row in data
+    )
 
 
 def _markdown_incremental_rows(rows) -> str:
