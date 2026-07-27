@@ -63,3 +63,23 @@ The output also includes `cost_sensitivity.csv` for the configured slippage
 scenarios and a `long_only` ablation derived from the same selected parameters.
 The evaluation decision is documented in
 `docs/adr/0001-beta-adjusted-development-ranking.md`.
+
+## Controlled Factor Experiment
+
+Stage two freezes the stage-one Bollinger parameters and evaluates a static
+whitelist of direction, trend, and volume-confirmation profiles. It does not use
+an LLM or accept generated formulas.
+
+```sh
+chanback run-backtrader-bollinger-factors \
+  --input data/cache/TSLA_1d.parquet \
+  --symbol TSLA \
+  --out outputs/tsla_backtrader_bollinger_factors \
+  --config configs/tsla_backtrader_bollinger.yml
+```
+
+Only train and validation participate in selection. After the profile is
+frozen, the command writes selected-versus-baseline test/forward metrics,
+incremental evidence, cost sensitivity, trades, signals, and `report.md`.
+The control protocol is documented in
+`docs/adr/0002-controlled-factor-whitelist.md`.

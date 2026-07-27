@@ -20,6 +20,11 @@ strategy:
   allow_short: true
   breakout_buffer_bps: 0
   volume_winsorize_quantile: null
+  volume_confirmation: relative
+  volume_zscore_threshold: 0.0
+  trend_filter: "off"
+  trend_period: 120
+  trend_slope_lookback: 20
 risk:
   max_holding_days: 30
   atr_period: 14
@@ -40,6 +45,23 @@ optimization:
     max_turnover: 20
     min_positive_folds: 1
   objective: development_beta_adjusted_robustness
+factor_experiments:
+  enabled: true
+  base_params:
+    bb_period: 20
+    bb_devfactor: 2.0
+    bandwidth_lookback: 90
+    bandwidth_quantile: 0.15
+    volume_sma_period: 20
+    volume_multiplier: 1.2
+  profiles:
+    - baseline
+    - long_only
+    - short_trend_gate
+    - directional_trend_gate
+    - volume_off
+    - volume_zscore_0
+    - volume_zscore_05
 benchmarks:
   run_buy_hold: true
   run_no_volume: true

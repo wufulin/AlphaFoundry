@@ -27,6 +27,31 @@ def write_research_outputs(payload: dict, output_dir: Path) -> None:
     (output_dir / "report.md").write_text(build_markdown_report(payload), encoding="utf-8")
 
 
+def write_factor_outputs(payload: dict, output_dir: Path) -> None:
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    _write_json(output_dir / "metadata.json", payload.get("metadata", {}))
+    _write_json(output_dir / "factor_library.json", payload.get("factor_library", []))
+    _write_json(output_dir / "best_factor_profile.json", payload.get("best_factor_profile", {}))
+    _write_table(output_dir / "data_quality.csv", payload.get("data_quality", []))
+    _write_table(
+        output_dir / "factor_development_results.csv",
+        payload.get("factor_development_results", []),
+    )
+    _write_table(output_dir / "selected_split_metrics.csv", payload.get("selected_split_metrics", []))
+    _write_table(output_dir / "baseline_split_metrics.csv", payload.get("baseline_split_metrics", []))
+    _write_table(
+        output_dir / "incremental_split_metrics.csv",
+        payload.get("incremental_split_metrics", []),
+    )
+    _write_table(output_dir / "cost_sensitivity.csv", payload.get("cost_sensitivity", []))
+    _write_table(output_dir / "equity_curve.csv", payload.get("equity_curve", []))
+    _write_table(output_dir / "trades.csv", payload.get("trades", []))
+    _write_table(output_dir / "signals.csv", payload.get("signals", []))
+    (output_dir / "report.md").write_text(build_factor_markdown_report(payload), encoding="utf-8")
+
+
 def build_markdown_report(payload: dict) -> str:
     metadata = payload.get("metadata", {})
     best = payload.get("best_params", {})
@@ -71,7 +96,55 @@ def build_markdown_report(payload: dict) -> str:
     )
 
 
-def _write_json(path: Path, data: dict[str, Any]) -> None:
+def build_factor_markdown_report(payload: dict) -> str:
+    metadata = payload.get("metadata", {})
+    profile = payload.get("best_factor_profile", {})
+    selected_metrics = payload.get("selected_split_metrics", [])
+    baseline_metrics = payload.get("baseline_split_metrics", [])
+    incremental_metrics = payload.get("incremental_split_metrics", [])
+    promoted = bool(profile.get("promoted", False))
+    decision = (
+        f"Promoted `{profile.get('selected_profile', '')}` from the whitelist."
+        if promoted
+        else "No structural factor was promoted; the frozen stage-one baseline remains selected."
+    )
+    reasons = profile.get("promotion_reasons", [])
+    reason_lines = "\n".join(f"- {reason}" for reason in reasons) or "- No reason recorded."
+    return "\n".join(
+        [
+            "# Backtrader TSLA Controlled Factor Experiment",
+            "",
+            "## Protocol",
+            f"- Symbol: {metadata.get('symbol', '')}",
+            "- Bollinger parameters: frozen from stage one.",
+            "- Selection data: train (2015-2019) and validation (2020-2021) only.",
+            "- Candidate source: static factor whitelist; no LLM, generated formula, or code mutation.",
+            "- Test (2022-2023) and forward (2024-2026) are revealed only after selection.",
+            "- These historical holdouts have already been observed in the broader research process and are not a fresh lockbox.",
+            "",
+            "## Decision",
+            decision,
+            f"- Development rank winner: `{profile.get('rank_winner', '')}`",
+            f"- Final selected profile: `{profile.get('selected_profile', '')}`",
+            reason_lines,
+            "",
+            "## Selected Split Performance",
+            _markdown_rows(selected_metrics, "split"),
+            "",
+            "## Frozen Baseline Performance",
+            _markdown_rows(baseline_metrics, "split"),
+            "",
+            "## Incremental Evidence",
+            _markdown_incremental_rows(incremental_metrics),
+            "",
+            "## Risk-Adjusted Historical Holdout Check",
+            _factor_conclusion(selected_metrics),
+            "",
+        ]
+    )
+
+
+def _write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(_jsonable(data), ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -112,6 +185,22 @@ def _markdown_rows(rows, label: str) -> str:
     return "\n".join(lines)
 
 
+def _markdown_incremental_rows(rows) -> str:
+    data = _rows(rows)
+    if not data:
+        return "- No rows."
+    lines = []
+    for row in data:
+        lines.append(
+            f"- {row.get('split', 'row')}: "
+            f"delta_total_return={row.get('delta_total_return', '')}, "
+            f"delta_beta_adjusted_ir={row.get('delta_beta_adjusted_information_ratio', '')}, "
+            f"delta_alpha={row.get('delta_annualized_alpha', '')}, "
+            f"delta_volatility_matched_excess={row.get('delta_volatility_matched_excess_return', '')}"
+        )
+    return "\n".join(lines)
+
+
 def _conclusion(split_metrics, test_sharpe="", test_excess="") -> str:
     oos_rows = [row for row in _rows(split_metrics) if row.get("split") in {"test", "forward"}]
     if not oos_rows and test_sharpe != "" and test_excess != "":
@@ -131,6 +220,15 @@ def _conclusion(split_metrics, test_sharpe="", test_excess="") -> str:
             f"but {', '.join(failed)} did not. Treat this as a research candidate, not a durable edge yet."
         )
     return "The selected parameters did not prove a positive out-of-sample risk-adjusted excess return in this run; inspect benchmark and sensitivity outputs before further tuning."
+
+
+def _factor_conclusion(split_metrics) -> str:
+    conclusion = _conclusion(split_metrics)
+    return (
+        conclusion.replace("The selected parameters were", "The selected profile was")
+        .replace("The selected parameters produced", "The selected profile produced")
+        .replace("The selected parameters did not", "The selected profile did not")
+    )
 
 
 def _risk_adjusted_oos_passed(row: dict) -> bool:

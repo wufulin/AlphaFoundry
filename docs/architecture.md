@@ -5,7 +5,7 @@
 本仓库包含两条相互独立的 TSLA 研究路径：
 
 - 缠论路径：覆盖数据读取、RTH 过滤、多周期重采样、缠论结构识别、未来函数审计、策略信号、自写事件驱动撮合、指标、报告、monkey 基准与 walk-forward 验证。
-- Backtrader 布林带路径：基于 Alpaca Markets 数据和 Backtrader，执行 `BandWidth 低分位 + 上/下轨突破 + 成交量确认` 策略研究，包含参数优化、样本内/验证/样本外/前推划分、基准对比和可复现报告。
+- Backtrader 布林带路径：基于 Alpaca Markets 数据和 Backtrader，执行 `BandWidth 低分位 + 上/下轨突破 + 成交量确认` 策略研究，包含参数优化、受控因子实验、样本内/验证/样本外/前推划分、基准对比和可复现报告。
 
 ## 模块边界
 
@@ -13,7 +13,7 @@
 - `chanback.chanlun`: 包含处理、分型、笔、中枢、MACD 背驰、多周期视图与审计。
 - `chanback.strategy`: 把 `visible_at(ts)` 的结构快照翻译成带 evidence 的信号。
 - `chanback.backtest`: 事件驱动撮合、交易记录、指标、monkey permutation、walk-forward 与总裁决。
-- `chanback.backtrader_bollinger`: 独立 Backtrader 布林带研究包，包含数据准备、策略、runner、指标、优化和报告输出。
+- `chanback.backtrader_bollinger`: 独立 Backtrader 布林带研究包，包含数据准备、策略、runner、指标、参数优化、受控因子实验和报告输出。
 - `chanback.reporting`: 输出 Plotly HTML 报告。
 - `chanback.pipeline` / `chanback.cli`: 串联 load -> RTH -> resample -> multiframe -> signals -> audit -> engine -> metrics -> report。
 
@@ -39,6 +39,20 @@ flowchart LR
   J --> K["write_research_outputs"]
 ```
 
+阶段二因子实验使用独立入口，不重新运行参数搜索：
+
+```mermaid
+flowchart LR
+  A["Frozen stage-one parameters"] --> B["Static factor profile IDs"]
+  B --> C["Whitelist validation"]
+  C --> D["Train and validation evaluation"]
+  D --> E["Hard gates and robust ranking"]
+  E --> F["Incremental promotion gate"]
+  F --> G["Freeze selected profile or baseline"]
+  G --> H["Reveal selected and baseline holdouts"]
+  H --> I["write_factor_outputs"]
+```
+
 实际调用链：
 
 1. `src/chanback/cli.py` 的 `run_backtrader_bollinger_cmd` 读取配置、加载或拉取数据、准备 K 线、运行研究 pipeline，并写出报告。
@@ -49,6 +63,20 @@ flowchart LR
 6. 参数冻结后，`run_optimization` 才运行测试集、前推观察集和 `2/5/10 bps` 等配置化滑点压力场景。`test` 与 `forward` 指标不会进入参数排名。
 7. `src/chanback/backtrader_bollinger/runner.py` 的 `run_research_pipeline` 汇总主策略、buy-and-hold、无成交量、无 BandWidth、long-only 和 Donchian 基准；策略消融基准统一从同一组已选参数派生，只改变被消融的维度。
 8. `src/chanback/backtrader_bollinger/report.py` 的 `write_research_outputs` 写出 metadata、数据质量、最优参数及其选择摘要、优化结果、参数敏感性、成本敏感性、split/segment/benchmark 指标、权益、回撤、交易、信号和 `report.md`；最终结论同时检查 test 与 forward 分段的 beta 调整 Information Ratio、年化 alpha 和波动率匹配超额收益，避免只选择对策略有利的风险口径。
+
+### 阶段二：受控因子实验
+
+`chanback run-backtrader-bollinger-factors` 与参数优化入口分离。`factor_experiments.base_params` 固定阶段一选择的参数，`factors.py` 只暴露静态 profile ID；配置无法注入公式或额外策略字段。
+
+`factor_experiment.py` 先在 train/validation 上运行白名单候选，沿用阶段一硬门槛和稳健排名，再执行相对基线的增量晋级门槛。只有最终选择和预注册基线会在选择冻结后运行 test/forward，所有候选不会批量读取留出集。阶段二不调用 LLM；未来 LLM 接口只能推荐既有 profile ID。
+
+首批结构因子覆盖：
+
+- 方向：`long_only`、仅为空头启用慢速 SMA 方向过滤。
+- 趋势：多空均要求价格与慢速 SMA 斜率同向。
+- 成交量：关闭确认、近期成交量 z-score 大于 `0` 或 `0.5`。
+
+实验输出包括 `factor_library.json`、`best_factor_profile.json`、开发集候选表、最终选择与基线的分段指标、增量指标、成本压力、权益、交易、信号和报告。相关决策见 `docs/adr/0002-controlled-factor-whitelist.md`。
 
 ### 数据与执行约束
 
@@ -73,6 +101,20 @@ flowchart LR
 - `benchmark_metrics.csv`
 - `equity_curve.csv`
 - `drawdown_curve.csv`
+- `trades.csv`
+- `signals.csv`
+- `report.md`
+
+`run-backtrader-bollinger-factors` 默认输出目录为 `outputs/tsla_backtrader_bollinger_factors`，核心文件包括：
+
+- `factor_library.json`
+- `best_factor_profile.json`
+- `factor_development_results.csv`
+- `selected_split_metrics.csv`
+- `baseline_split_metrics.csv`
+- `incremental_split_metrics.csv`
+- `cost_sensitivity.csv`
+- `equity_curve.csv`
 - `trades.csv`
 - `signals.csv`
 - `report.md`
@@ -106,5 +148,5 @@ flowchart LR
 - 配置: `pyproject.toml`, `configs/tsla_chanlun.yml`, `configs/tsla_daily.yml`, `configs/tsla_backtrader_bollinger.yml`
 - 缠论核心代码: `src/chanback/data/*`, `src/chanback/chanlun/*`, `src/chanback/strategy/chanlun_strategy.py`, `src/chanback/backtest/*`, `src/chanback/pipeline.py`
 - Backtrader 核心代码: `src/chanback/backtrader_bollinger/*`, `src/chanback/cli.py`
-- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`
+- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`, `docs/adr/0002-controlled-factor-whitelist.md`
 - 测试: `tests/data`, `tests/chanlun`, `tests/strategy`, `tests/backtest`, `tests/test_pipeline.py`, `tests/backtrader_bollinger`

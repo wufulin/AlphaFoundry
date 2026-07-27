@@ -47,9 +47,15 @@ class BollingerBandwidthStrategy(bt.Strategy):
         max_position_pct=0.95,
         min_trade_shares=1,
         allow_short=True,
+        volume_confirmation="relative",
+        volume_zscore_threshold=0.0,
+        trend_filter="off",
+        trend_period=120,
+        trend_slope_lookback=20,
     )
 
     def __init__(self):
+        self._validate_factor_params()
         self.bbands = bt.ind.BollingerBands(
             self.data.close,
             period=self.p.bb_period,
@@ -60,6 +66,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
         self.order = None
         self.bandwidth_history: list[float] = []
         self.volume_history: list[float] = []
+        self.close_history: list[float] = []
         self.signals: list[dict[str, Any]] = []
         self.trades: list[dict[str, Any]] = []
         self.equity: list[dict[str, Any]] = []
@@ -81,6 +88,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
             self._append_equity(ts)
             self._append_bandwidth(bandwidth)
             self._append_volume()
+            self._append_close(close)
             return
 
         if self._was_compressed():
@@ -93,7 +101,11 @@ class BollingerBandwidthStrategy(bt.Strategy):
             short_breakout = close < bot * (1 - self.p.breakout_buffer_bps / 10000)
             if self.squeeze_armed and (long_breakout or short_breakout):
                 if self._volume_confirmed():
-                    if long_breakout:
+                    side = "long" if long_breakout else "short"
+                    trend_allowed, trend_reason = self._trend_confirmed(side, close)
+                    if not trend_allowed:
+                        self._record_signal(ts, "trend_rejected", close, bandwidth, trend_reason)
+                    elif long_breakout:
                         self._enter_long(ts, close, bandwidth)
                     else:
                         self._enter_short_or_reject(ts, close, bandwidth)
@@ -105,6 +117,7 @@ class BollingerBandwidthStrategy(bt.Strategy):
         self._append_equity(ts)
         self._append_bandwidth(bandwidth)
         self._append_volume()
+        self._append_close(close)
 
     def notify_order(self, order):
         if order.status in {order.Submitted, order.Accepted}:
@@ -148,7 +161,22 @@ class BollingerBandwidthStrategy(bt.Strategy):
         return self.bandwidth_history[-1] <= threshold
 
     def _volume_confirmed(self) -> bool:
+        mode = str(self.p.volume_confirmation)
+        if mode == "off":
+            return True
         lookback = int(self.p.volume_sma_period)
+        if mode == "zscore":
+            if len(self.volume_history) < lookback:
+                return False
+            values = self._winsorized_volumes(self.volume_history[-lookback:])
+            baseline = float(np.mean(values))
+            dispersion = float(np.std(values))
+            if not np.isfinite(baseline) or not np.isfinite(dispersion):
+                return False
+            if dispersion <= 0:
+                return float(self.data.volume[0]) > baseline
+            zscore = (float(self.data.volume[0]) - baseline) / dispersion
+            return zscore >= float(self.p.volume_zscore_threshold)
         if len(self.volume_history) < lookback - 1:
             return False
         raw_values = [*self.volume_history[-(lookback - 1) :], float(self.data.volume[0])]
@@ -158,6 +186,30 @@ class BollingerBandwidthStrategy(bt.Strategy):
         if not np.isfinite(baseline) or baseline <= 0:
             return False
         return volume >= baseline * float(self.p.volume_multiplier)
+
+    def _trend_confirmed(self, side: str, close: float) -> tuple[bool, str]:
+        mode = str(self.p.trend_filter)
+        if mode == "off" or (mode == "short_sma" and side == "long"):
+            return True, ""
+
+        period = int(self.p.trend_period)
+        slope_lookback = int(self.p.trend_slope_lookback)
+        values = [*self.close_history, close]
+        required = period + slope_lookback
+        if len(values) < required:
+            return False, f"{mode} unavailable before {required} closes"
+        current_sma = float(np.mean(values[-period:]))
+        previous_sma = float(np.mean(values[-period - slope_lookback : -slope_lookback]))
+        if side == "long":
+            allowed = close > current_sma and current_sma > previous_sma
+        else:
+            allowed = close < current_sma and current_sma < previous_sma
+        reason = (
+            f"{mode} confirmed {side}"
+            if allowed
+            else f"{mode} rejected {side}: price and slow SMA slope disagree"
+        )
+        return allowed, reason
 
     def _enter_long(self, ts: str, close: float, bandwidth: float) -> None:
         size = self._position_size(close)
@@ -265,6 +317,10 @@ class BollingerBandwidthStrategy(bt.Strategy):
         if np.isfinite(volume) and volume >= 0:
             self.volume_history.append(volume)
 
+    def _append_close(self, close: float) -> None:
+        if np.isfinite(close) and close > 0:
+            self.close_history.append(float(close))
+
     def _winsorized_volumes(self, values: list[float]) -> list[float]:
         quantile = self.p.volume_winsorize_quantile
         if quantile is None:
@@ -321,3 +377,13 @@ class BollingerBandwidthStrategy(bt.Strategy):
         self.initial_stop = None
         self.trailing_stop = None
         self.take_profit = None
+
+    def _validate_factor_params(self) -> None:
+        if str(self.p.volume_confirmation) not in {"relative", "zscore", "off"}:
+            raise ValueError("volume_confirmation must be relative, zscore, or off")
+        if str(self.p.trend_filter) not in {"off", "short_sma", "directional_sma"}:
+            raise ValueError("trend_filter must be off, short_sma, or directional_sma")
+        if float(self.p.volume_zscore_threshold) < 0:
+            raise ValueError("volume_zscore_threshold must be non-negative")
+        if int(self.p.trend_period) < 2 or int(self.p.trend_slope_lookback) < 1:
+            raise ValueError("trend windows must be positive and trend_period must be at least 2")
