@@ -118,7 +118,7 @@ def run_benchmark(
     elif name == "no_volume":
         result = run_single_backtest(
             bars,
-            {**benchmark_params, "volume_multiplier": 0.0},
+            {**benchmark_params, "volume_confirmation": "off"},
             initial_cash,
             commission_per_share,
             minimum_commission,
@@ -291,6 +291,11 @@ def _default_benchmark_params() -> dict[str, Any]:
         "min_trade_shares": 1,
         "allow_short": True,
         "volume_winsorize_quantile": None,
+        "volume_confirmation": "relative",
+        "volume_zscore_threshold": 0.0,
+        "trend_filter": "off",
+        "trend_period": 120,
+        "trend_slope_lookback": 20,
     }
 
 
@@ -354,6 +359,11 @@ def run_research_pipeline(
             "allow_short": config.strategy.allow_short,
             "breakout_buffer_bps": config.strategy.breakout_buffer_bps,
             "volume_winsorize_quantile": config.strategy.volume_winsorize_quantile,
+            "volume_confirmation": config.strategy.volume_confirmation,
+            "volume_zscore_threshold": config.strategy.volume_zscore_threshold,
+            "trend_filter": config.strategy.trend_filter,
+            "trend_period": config.strategy.trend_period,
+            "trend_slope_lookback": config.strategy.trend_slope_lookback,
             "max_holding_days": config.risk.max_holding_days,
             "atr_period": config.risk.atr_period,
             "stop_loss_atr": config.risk.stop_loss_atr,

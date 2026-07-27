@@ -23,12 +23,21 @@ def split_bars(bars: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
 
 def choose_best_params(rows: list[dict], constraints: dict) -> dict:
-    scored = _score_candidates(rows, constraints)
+    return choose_best_candidate(rows, constraints, candidate_label="parameter", identifier="params_id")
+
+
+def choose_best_candidate(
+    rows: list[dict],
+    constraints: dict,
+    candidate_label: str = "candidate",
+    identifier: str = "candidate_id",
+) -> dict:
+    scored = score_candidates(rows, constraints)
     if not scored:
-        raise ValueError("no parameter results to choose from")
+        raise ValueError(f"no {candidate_label} results to choose from")
     passing = [row for row in scored if row["passes_constraints"]]
     if not passing:
-        raise ValueError("no parameter results passed constraints")
+        raise ValueError(f"no {candidate_label} results passed constraints")
     pareto = [row for row in passing if row["pareto_front"]]
     return sorted(
         pareto,
@@ -36,7 +45,7 @@ def choose_best_params(rows: list[dict], constraints: dict) -> dict:
             -float(row["selection_score"]),
             -float(row["worst_development_beta_adjusted_information_ratio"]),
             -float(row["median_development_beta_adjusted_information_ratio"]),
-            str(row.get("params_id", "")),
+            str(row.get(identifier, "")),
         ),
     )[0]
 
@@ -46,7 +55,7 @@ def run_optimization(bars: pd.DataFrame, config: BollingerConfig) -> dict:
     rows: list[dict[str, Any]] = []
     for i, params in enumerate(expand_param_grid(config.optimization.grid)):
         params_id = f"p{i:04d}"
-        merged = _strategy_params(config, params)
+        merged = build_strategy_params(config, params)
         row: dict[str, Any] = {"params_id": params_id, **params}
         for split_name in ("train", "validation"):
             result = run_single_backtest(
@@ -59,14 +68,14 @@ def run_optimization(bars: pd.DataFrame, config: BollingerConfig) -> dict:
             )
             row.update({f"{split_name}_{key}": value for key, value in result.metrics.items()})
         rows.append(row)
-    scored_rows = _score_candidates(rows, config.optimization.constraints)
+    scored_rows = score_candidates(rows, config.optimization.constraints)
     best = choose_best_params(scored_rows, config.optimization.constraints)
     best_params = {name: best[name] for name in config.optimization.grid}
     split_metrics = []
     for split_name, split_bars_df in splits.items():
         result = run_single_backtest(
             split_bars_df,
-            _strategy_params(config, best_params),
+            build_strategy_params(config, best_params),
             config.portfolio.initial_cash,
             config.costs.commission_per_share,
             config.costs.minimum_commission,
@@ -125,7 +134,7 @@ def build_sensitivity(best_params: dict, all_results: pd.DataFrame) -> pd.DataFr
 def build_cost_sensitivity(bars: pd.DataFrame, config: BollingerConfig, best_params: dict) -> list[dict]:
     splits = split_bars(bars)
     scenarios = sorted({config.costs.slippage_bps, *config.costs.slippage_scenarios_bps})
-    strategy_params = _strategy_params(config, best_params)
+    strategy_params = build_strategy_params(config, best_params)
     rows = []
     for split_name, split_frame in splits.items():
         for slippage_bps in scenarios:
@@ -147,7 +156,7 @@ def build_cost_sensitivity(bars: pd.DataFrame, config: BollingerConfig, best_par
     return rows
 
 
-def _score_candidates(rows: list[dict], constraints: dict) -> list[dict]:
+def score_candidates(rows: list[dict], constraints: dict) -> list[dict]:
     if not rows:
         return []
 
@@ -294,7 +303,7 @@ def _median_column(frame: pd.DataFrame, name: str) -> float:
     return float(frame[name].median()) if name in frame else 0.0
 
 
-def _strategy_params(config: BollingerConfig, params: dict) -> dict:
+def build_strategy_params(config: BollingerConfig, params: dict) -> dict:
     base = {
         **asdict(config.strategy),
         **asdict(config.risk),

@@ -8,7 +8,8 @@ import yaml
 from chanback.data.providers import AlpacaProvider, CsvProvider, PolygonProvider
 from chanback.backtrader_bollinger.config import load_bollinger_config
 from chanback.backtrader_bollinger.data import load_or_fetch_bars, prepare_backtrader_bars
-from chanback.backtrader_bollinger.report import write_research_outputs
+from chanback.backtrader_bollinger.factor_experiment import run_factor_research_pipeline
+from chanback.backtrader_bollinger.report import write_factor_outputs, write_research_outputs
 from chanback.backtrader_bollinger.runner import run_research_pipeline
 from chanback.pipeline import run_daily_pipeline, run_pipeline
 
@@ -107,6 +108,39 @@ def run_backtrader_bollinger_cmd(
     write_research_outputs(payload, out)
     best_id = payload["best_params"].get("params_id", "")
     typer.echo(f"wrote {out} best={best_id} test_sharpe={payload.get('test_sharpe', '')}")
+
+
+@app.command("run-backtrader-bollinger-factors")
+def run_backtrader_bollinger_factors_cmd(
+    input_path: Path | None = typer.Option(None, "--input", "--input-path"),
+    symbol: str = typer.Option("TSLA"),
+    start: str | None = typer.Option(None),
+    end: str | None = typer.Option(None),
+    provider: str = typer.Option("alpaca"),
+    cache_path: Path | None = typer.Option(None, "--cache", "--cache-path"),
+    out: Path = typer.Option(Path("outputs/tsla_backtrader_bollinger_factors")),
+    config_path: Path = typer.Option(Path("configs/tsla_backtrader_bollinger.yml"), "--config"),
+) -> None:
+    config = load_bollinger_config(config_path)
+    data_config = config.data
+    if provider != data_config.provider:
+        data_config = type(data_config)(
+            provider=provider,
+            input_timeframe=data_config.input_timeframe,
+            target_timeframe=data_config.target_timeframe,
+            rth_only=data_config.rth_only,
+            adjustment=data_config.adjustment,
+            extended_hours=data_config.extended_hours,
+        )
+    raw_bars, metadata = load_or_fetch_bars(input_path, cache_path, symbol, start, end, data_config)
+    bars, data_quality = prepare_backtrader_bars(raw_bars, symbol, data_config)
+    payload = run_factor_research_pipeline(bars, config, metadata, data_quality)
+    write_factor_outputs(payload, out)
+    profile = payload["best_factor_profile"]
+    typer.echo(
+        f"wrote {out} selected={profile.get('selected_profile', '')} "
+        f"rank_winner={profile.get('rank_winner', '')} promoted={profile.get('promoted', False)}"
+    )
 
 
 if __name__ == "__main__":

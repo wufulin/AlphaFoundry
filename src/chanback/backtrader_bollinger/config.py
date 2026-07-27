@@ -59,6 +59,21 @@ class StrategyConfig:
     allow_short: bool = True
     breakout_buffer_bps: int = 0
     volume_winsorize_quantile: float | None = None
+    volume_confirmation: str = "relative"
+    volume_zscore_threshold: float = 0.0
+    trend_filter: str = "off"
+    trend_period: int = 120
+    trend_slope_lookback: int = 20
+
+    def __post_init__(self) -> None:
+        if self.volume_confirmation not in {"relative", "zscore", "off"}:
+            raise ValueError("volume_confirmation must be relative, zscore, or off")
+        if self.trend_filter not in {"off", "short_sma", "directional_sma"}:
+            raise ValueError("trend_filter must be off, short_sma, or directional_sma")
+        if self.volume_zscore_threshold < 0:
+            raise ValueError("volume_zscore_threshold must be non-negative")
+        if self.trend_period < 2 or self.trend_slope_lookback < 1:
+            raise ValueError("trend windows must be positive and trend_period must be at least 2")
 
 
 @dataclass(frozen=True)
@@ -75,6 +90,21 @@ class OptimizationConfig:
     grid: dict[str, list[Any]] = field(default_factory=dict)
     constraints: dict[str, float | int] = field(default_factory=dict)
     objective: str = "development_beta_adjusted_robustness"
+
+
+@dataclass(frozen=True)
+class FactorExperimentConfig:
+    enabled: bool = False
+    base_params: dict[str, Any] = field(default_factory=dict)
+    profiles: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.base_params, dict):
+            raise ValueError("factor_experiments.base_params must be a mapping")
+        profiles = tuple(str(value) for value in self.profiles)
+        if len(set(profiles)) != len(profiles):
+            raise ValueError("factor_experiments.profiles must not contain duplicates")
+        object.__setattr__(self, "profiles", profiles)
 
 
 @dataclass(frozen=True)
@@ -103,6 +133,7 @@ class BollingerConfig:
     optimization: OptimizationConfig
     benchmarks: BenchmarkConfig
     report: ReportConfig
+    factor_experiments: FactorExperimentConfig = field(default_factory=FactorExperimentConfig)
     splits: dict[str, tuple[str, str]] = field(default_factory=lambda: dict(DEFAULT_SPLITS))
     segments: dict[str, tuple[str, str]] = field(default_factory=lambda: dict(SEGMENTS))
 
@@ -127,6 +158,7 @@ def load_bollinger_config(path: Path) -> BollingerConfig:
         strategy=StrategyConfig(**_section(raw, "strategy")),
         risk=RiskConfig(**_section(raw, "risk")),
         optimization=OptimizationConfig(**_section(raw, "optimization")),
+        factor_experiments=FactorExperimentConfig(**_section(raw, "factor_experiments")),
         benchmarks=BenchmarkConfig(**_section(raw, "benchmarks")),
         report=ReportConfig(**_section(raw, "report")),
     )

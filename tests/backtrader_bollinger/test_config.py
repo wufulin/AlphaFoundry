@@ -1,10 +1,12 @@
 from pathlib import Path
 
+import pytest
 import yaml
 
 from chanback.backtrader_bollinger.config import (
     DEFAULT_SPLITS,
     BollingerConfig,
+    StrategyConfig,
     expand_param_grid,
     load_bollinger_config,
 )
@@ -19,6 +21,8 @@ def test_default_config_file_loads():
     assert cfg.data.target_timeframe == "1D"
     assert cfg.data.adjustment == "split"
     assert cfg.strategy.allow_short is True
+    assert cfg.strategy.volume_confirmation == "relative"
+    assert cfg.strategy.trend_filter == "off"
     assert cfg.costs.slippage_bps > 0
     assert cfg.costs.slippage_scenarios_bps == (2, 5, 10)
     assert cfg.benchmarks.run_long_only is True
@@ -89,3 +93,11 @@ def test_param_grid_expands_named_parameters(tmp_path: Path):
     assert len(rows) == 4
     assert rows[0]["bb_period"] == 20
     assert rows[-1]["volume_multiplier"] == 1.5
+
+
+def test_strategy_config_rejects_unregistered_factor_modes():
+    with pytest.raises(ValueError, match="volume_confirmation"):
+        StrategyConfig(volume_confirmation="llm_formula")
+
+    with pytest.raises(ValueError, match="trend_filter"):
+        StrategyConfig(trend_filter="future_return")

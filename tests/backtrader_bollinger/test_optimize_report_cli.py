@@ -10,7 +10,12 @@ from chanback.backtrader_bollinger.optimize import (
     choose_best_params,
     split_bars,
 )
-from chanback.backtrader_bollinger.report import build_markdown_report, write_research_outputs
+from chanback.backtrader_bollinger.report import (
+    build_factor_markdown_report,
+    build_markdown_report,
+    write_factor_outputs,
+    write_research_outputs,
+)
 
 
 def _multi_year_bars() -> pd.DataFrame:
@@ -232,6 +237,32 @@ def test_markdown_report_does_not_claim_alpha_when_volatility_matched_excess_is_
     assert "produced positive" not in report
 
 
+def test_factor_report_records_no_promotion_and_historical_holdout_warning(tmp_path):
+    payload = {
+        "metadata": {"symbol": "TSLA", "target_timeframe": "1D"},
+        "factor_library": [{"profile_id": "baseline", "overrides": {}}],
+        "best_factor_profile": {
+            "rank_winner": "baseline",
+            "selected_profile": "baseline",
+            "promoted": False,
+            "promotion_reasons": ["baseline won the development-only ranking"],
+        },
+        "selected_split_metrics": [{"split": "test", "total_return": 0.1}],
+        "baseline_split_metrics": [{"split": "test", "total_return": 0.1}],
+        "incremental_split_metrics": [{"split": "test", "delta_total_return": 0.0}],
+    }
+
+    write_factor_outputs(payload, tmp_path)
+    report = build_factor_markdown_report(payload)
+
+    assert "No structural factor was promoted" in report
+    assert "not a fresh lockbox" in report
+    assert (tmp_path / "factor_library.json").exists()
+    assert (tmp_path / "best_factor_profile.json").exists()
+    assert (tmp_path / "factor_development_results.csv").exists()
+    assert (tmp_path / "report.md").exists()
+
+
 def test_cli_runs_from_cached_alpaca_file(tmp_path):
     src = tmp_path / "alpaca_tsla.parquet"
     out = tmp_path / "out"
@@ -269,6 +300,38 @@ def test_cli_runs_from_cached_alpaca_file(tmp_path):
     assert metadata["stop_loss_atr"] == 2.0
 
 
+def test_factor_cli_runs_from_cached_alpaca_file(tmp_path):
+    src = tmp_path / "alpaca_tsla.parquet"
+    out = tmp_path / "factor-out"
+    cfg = tmp_path / "cfg.yml"
+    _multi_year_bars().to_parquet(src)
+    cfg.write_text(yaml.safe_dump(_small_config()), encoding="utf-8")
+
+    res = CliRunner().invoke(
+        app,
+        [
+            "run-backtrader-bollinger-factors",
+            "--input",
+            str(src),
+            "--symbol",
+            "TSLA",
+            "--out",
+            str(out),
+            "--config",
+            str(cfg),
+        ],
+    )
+
+    assert res.exit_code == 0, res.output
+    profile = json.loads((out / "best_factor_profile.json").read_text(encoding="utf-8"))
+    metadata = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
+    assert profile["selected_profile"] in {"baseline", "long_only"}
+    assert metadata["experiment_type"] == "controlled_factor_whitelist"
+    assert metadata["llm_used"] is False
+    assert (out / "incremental_split_metrics.csv").exists()
+    assert (out / "report.md").exists()
+
+
 def _small_config() -> dict:
     return {
         "symbol": "TSLA",
@@ -295,6 +358,18 @@ def _small_config() -> dict:
             },
             "constraints": {"max_drawdown": -0.80, "min_trades": 0, "max_turnover": 100},
             "objective": "validation_risk_adjusted_excess",
+        },
+        "factor_experiments": {
+            "enabled": True,
+            "base_params": {
+                "bb_period": 20,
+                "bb_devfactor": 1.5,
+                "bandwidth_lookback": 30,
+                "bandwidth_quantile": 0.25,
+                "volume_sma_period": 20,
+                "volume_multiplier": 1.0,
+            },
+            "profiles": ["baseline", "long_only"],
         },
         "benchmarks": {
             "run_buy_hold": True,

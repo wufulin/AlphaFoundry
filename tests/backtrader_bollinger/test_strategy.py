@@ -42,6 +42,27 @@ def _breakout_with_prior_volume_spike() -> pd.DataFrame:
     return bars
 
 
+def _countertrend_short_breakout_bars() -> pd.DataFrame:
+    rows = []
+    for i in range(75):
+        ts = pd.Timestamp("2020-01-02", tz="UTC") + pd.Timedelta(days=i)
+        close = 80.0 + i * 0.3 if i < 70 else 101.0 + (i - 70) * 0.2
+        if i == 70:
+            close = 90.0
+        rows.append(
+            {
+                "symbol": "TSLA",
+                "ts": ts,
+                "open": close,
+                "high": close + 1,
+                "low": close - 1,
+                "close": close,
+                "volume": 5000 if i == 70 else 1000,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def _params(**overrides):
     params = {
         "bb_period": 20,
@@ -120,6 +141,52 @@ def test_volume_filter_blocks_breakout():
 
     assert result.trades == []
     assert any(s["signal_type"] == "volume_rejected" for s in result.signals)
+
+
+def test_volume_off_allows_breakout_without_confirmation():
+    result = run_single_backtest(
+        _breakout_bars("long", False),
+        _params(volume_confirmation="off"),
+        initial_cash=100000,
+        commission_per_share=0,
+        minimum_commission=0,
+        slippage_bps=0,
+    )
+
+    assert any(t["side"] == "long" for t in result.trades)
+
+
+def test_volume_zscore_confirms_positive_volume_surprise():
+    result = run_single_backtest(
+        _breakout_bars("long", True),
+        _params(volume_confirmation="zscore", volume_zscore_threshold=0.5),
+        initial_cash=100000,
+        commission_per_share=0,
+        minimum_commission=0,
+        slippage_bps=0,
+    )
+
+    assert any(t["side"] == "long" for t in result.trades)
+
+
+def test_short_trend_gate_rejects_lower_breakout_during_rising_slow_trend():
+    result = run_single_backtest(
+        _countertrend_short_breakout_bars(),
+        _params(
+            bandwidth_lookback=1,
+            bandwidth_quantile=1.0,
+            trend_filter="short_sma",
+            trend_period=30,
+            trend_slope_lookback=5,
+        ),
+        initial_cash=100000,
+        commission_per_share=0,
+        minimum_commission=0,
+        slippage_bps=0,
+    )
+
+    assert not any(t["side"] == "short" for t in result.trades)
+    assert any(s["signal_type"] == "trend_rejected" for s in result.signals)
 
 
 def test_volume_winsorize_caps_prior_spike_for_confirmation():
