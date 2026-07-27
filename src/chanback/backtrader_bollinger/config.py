@@ -45,6 +45,13 @@ class CostConfig:
     commission_per_share: float = 0.0
     minimum_commission: float = 0.0
     slippage_bps: int = 2
+    slippage_scenarios_bps: tuple[int, ...] = (2, 5, 10)
+
+    def __post_init__(self) -> None:
+        scenarios = tuple(dict.fromkeys(int(value) for value in self.slippage_scenarios_bps))
+        if self.slippage_bps < 0 or any(value < 0 for value in scenarios):
+            raise ValueError("slippage bps values must be non-negative")
+        object.__setattr__(self, "slippage_scenarios_bps", scenarios)
 
 
 @dataclass(frozen=True)
@@ -67,7 +74,7 @@ class RiskConfig:
 class OptimizationConfig:
     grid: dict[str, list[Any]] = field(default_factory=dict)
     constraints: dict[str, float | int] = field(default_factory=dict)
-    objective: str = "validation_risk_adjusted_excess"
+    objective: str = "development_beta_adjusted_robustness"
 
 
 @dataclass(frozen=True)
@@ -75,6 +82,7 @@ class BenchmarkConfig:
     run_buy_hold: bool = True
     run_no_volume: bool = True
     run_no_bandwidth: bool = True
+    run_long_only: bool = True
     run_donchian: bool = True
     donchian_period: int = 55
 

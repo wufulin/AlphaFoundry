@@ -20,6 +20,8 @@ def test_default_config_file_loads():
     assert cfg.data.adjustment == "split"
     assert cfg.strategy.allow_short is True
     assert cfg.costs.slippage_bps > 0
+    assert cfg.costs.slippage_scenarios_bps == (2, 5, 10)
+    assert cfg.benchmarks.run_long_only is True
     assert cfg.splits == DEFAULT_SPLITS
 
 

@@ -15,6 +15,7 @@ costs:
   commission_per_share: 0.0
   minimum_commission: 0.0
   slippage_bps: 2
+  slippage_scenarios_bps: [2, 5, 10]
 strategy:
   allow_short: true
   breakout_buffer_bps: 0
@@ -37,11 +38,13 @@ optimization:
     max_drawdown: -0.35
     min_trades: 3
     max_turnover: 20
-  objective: validation_risk_adjusted_excess
+    min_positive_folds: 1
+  objective: development_beta_adjusted_robustness
 benchmarks:
   run_buy_hold: true
   run_no_volume: true
   run_no_bandwidth: true
+  run_long_only: true
   run_donchian: true
   donchian_period: 55
 report:

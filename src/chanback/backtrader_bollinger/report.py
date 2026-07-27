@@ -16,6 +16,7 @@ def write_research_outputs(payload: dict, output_dir: Path) -> None:
     _write_table(output_dir / "data_quality.csv", payload.get("data_quality", []))
     _write_table(output_dir / "optimization_results.csv", payload.get("optimization_results", []))
     _write_table(output_dir / "sensitivity.csv", payload.get("sensitivity", []))
+    _write_table(output_dir / "cost_sensitivity.csv", payload.get("cost_sensitivity", []))
     _write_table(output_dir / "split_metrics.csv", payload.get("split_metrics", []))
     _write_table(output_dir / "segment_metrics.csv", payload.get("segment_metrics", []))
     _write_table(output_dir / "benchmark_metrics.csv", payload.get("benchmark_metrics", []))
@@ -31,6 +32,7 @@ def build_markdown_report(payload: dict) -> str:
     best = payload.get("best_params", {})
     split_metrics = payload.get("split_metrics", [])
     benchmark_metrics = payload.get("benchmark_metrics", [])
+    cost_sensitivity = payload.get("cost_sensitivity", [])
     test_sharpe = payload.get("test_sharpe", "")
     test_excess = payload.get("test_excess_return", "")
     conclusion = _conclusion(split_metrics, test_sharpe, test_excess)
@@ -53,8 +55,11 @@ def build_markdown_report(payload: dict) -> str:
             "## Benchmark Comparison",
             _markdown_rows(benchmark_metrics, "name"),
             "",
+            "## Cost Sensitivity",
+            _markdown_rows(cost_sensitivity, "split"),
+            "",
             "## Robustness",
-            "Sensitivity rows are written to `sensitivity.csv`; parameter selection uses train and validation only.",
+            "Parameter selection uses dimensionless cross-development-fold robustness ranks. Test and forward remain excluded from selection. Parameter and cost stress details are written to `sensitivity.csv` and `cost_sensitivity.csv`.",
             "",
             "## Market-State Notes",
             "The strategy is designed for volatility compression followed by directional expansion. It can fail in choppy false-breakout regimes, gap moves, and trendless low-liquidity periods.",
@@ -94,7 +99,16 @@ def _markdown_rows(rows, label: str) -> str:
         name = row.get(label, row.get("params_id", "row"))
         total = row.get("total_return", row.get("validation_excess_return", ""))
         sharpe = row.get("sharpe", row.get("validation_sharpe", ""))
-        lines.append(f"- {name}: total_return={total}, sharpe={sharpe}")
+        alpha = row.get("annualized_alpha", row.get("validation_annualized_alpha", ""))
+        beta_ir = row.get(
+            "beta_adjusted_information_ratio",
+            row.get("validation_beta_adjusted_information_ratio", ""),
+        )
+        cost = row.get("slippage_bps", "")
+        lines.append(
+            f"- {name}: total_return={total}, sharpe={sharpe}, "
+            f"annualized_alpha={alpha}, beta_adjusted_ir={beta_ir}, slippage_bps={cost}"
+        )
     return "\n".join(lines)
 
 
@@ -105,18 +119,28 @@ def _conclusion(split_metrics, test_sharpe="", test_excess="") -> str:
     passed = [
         row.get("split", "row")
         for row in oos_rows
-        if _to_float(row.get("sharpe")) > 0 and _to_float(row.get("excess_return")) > 0
+        if _risk_adjusted_oos_passed(row)
     ]
     failed = [row.get("split", "row") for row in oos_rows if row.get("split", "row") not in passed]
     if oos_rows and not failed:
-        return "The selected parameters produced positive Sharpe and positive excess return versus buy-and-hold across the out-of-sample splits in this run."
+        return "The selected parameters produced positive beta-adjusted information ratio, annualized alpha, and volatility-matched excess return across the out-of-sample splits in this run."
     if passed:
         return (
             "The selected parameters were mixed out-of-sample: "
-            f"{', '.join(passed)} passed the positive Sharpe and excess-return check, "
+            f"{', '.join(passed)} passed the beta-adjusted information-ratio, alpha, and volatility-matched excess-return check, "
             f"but {', '.join(failed)} did not. Treat this as a research candidate, not a durable edge yet."
         )
     return "The selected parameters did not prove a positive out-of-sample risk-adjusted excess return in this run; inspect benchmark and sensitivity outputs before further tuning."
+
+
+def _risk_adjusted_oos_passed(row: dict) -> bool:
+    if "beta_adjusted_information_ratio" in row or "annualized_alpha" in row:
+        return (
+            _to_float(row.get("beta_adjusted_information_ratio")) > 0
+            and _to_float(row.get("annualized_alpha")) > 0
+            and _to_float(row.get("volatility_matched_excess_return")) > 0
+        )
+    return _to_float(row.get("sharpe")) > 0 and _to_float(row.get("excess_return")) > 0
 
 
 def _to_float(value) -> float:

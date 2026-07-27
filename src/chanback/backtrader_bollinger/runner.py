@@ -110,13 +110,15 @@ def run_benchmark(
     minimum_commission: float,
     slippage_bps: int,
     donchian_period: int = 55,
+    strategy_params: dict[str, Any] | None = None,
 ) -> BacktraderRunResult:
+    benchmark_params = strategy_params or _default_benchmark_params()
     if name == "buy_hold":
         result = _run_buy_hold(bars, initial_cash, commission_per_share, minimum_commission, slippage_bps)
     elif name == "no_volume":
         result = run_single_backtest(
             bars,
-            {**_default_benchmark_params(), "volume_multiplier": 0.0},
+            {**benchmark_params, "volume_multiplier": 0.0},
             initial_cash,
             commission_per_share,
             minimum_commission,
@@ -125,7 +127,16 @@ def run_benchmark(
     elif name == "no_bandwidth":
         result = run_single_backtest(
             bars,
-            {**_default_benchmark_params(), "bandwidth_lookback": 1, "bandwidth_quantile": 1.0},
+            {**benchmark_params, "bandwidth_lookback": 1, "bandwidth_quantile": 1.0},
+            initial_cash,
+            commission_per_share,
+            minimum_commission,
+            slippage_bps,
+        )
+    elif name == "long_only":
+        result = run_single_backtest(
+            bars,
+            {**benchmark_params, "allow_short": False},
             initial_cash,
             commission_per_share,
             minimum_commission,
@@ -292,7 +303,26 @@ def run_research_pipeline(
     from chanback.backtrader_bollinger.optimize import run_optimization
 
     optimization = run_optimization(bars, config)
-    best_params = {**optimization["best_params"], "params_id": optimization["best"].get("params_id", "")}
+    best_params = {
+        **optimization["best_params"],
+        "params_id": optimization["best"].get("params_id", ""),
+        "selection_score": optimization["best"].get("selection_score", 0.0),
+        "pareto_front": optimization["best"].get("pareto_front", False),
+        "positive_development_folds": optimization["best"].get("positive_development_folds", 0),
+        "median_development_beta_adjusted_information_ratio": optimization["best"].get(
+            "median_development_beta_adjusted_information_ratio", 0.0
+        ),
+        "worst_development_beta_adjusted_information_ratio": optimization["best"].get(
+            "worst_development_beta_adjusted_information_ratio", 0.0
+        ),
+        "worst_development_annualized_alpha": optimization["best"].get(
+            "worst_development_annualized_alpha", 0.0
+        ),
+        "worst_development_volatility_matched_excess_return": optimization["best"].get(
+            "worst_development_volatility_matched_excess_return", 0.0
+        ),
+        "development_ir_gap": optimization["best"].get("development_ir_gap", 0.0),
+    }
     main = run_single_backtest(
         bars,
         _research_params(config, optimization["best_params"]),
@@ -301,7 +331,7 @@ def run_research_pipeline(
         config.costs.minimum_commission,
         config.costs.slippage_bps,
     )
-    benchmark_metrics = _benchmark_metrics(bars, config)
+    benchmark_metrics = _benchmark_metrics(bars, config, optimization["best_params"])
     segment_metrics = _segment_metrics(bars, config, optimization["best_params"])
     equity_rows = main.equity_curve.to_dict(orient="records")
     drawdown_rows = _drawdown_rows(main.equity_curve)
@@ -316,6 +346,11 @@ def run_research_pipeline(
             "commission_per_share": config.costs.commission_per_share,
             "minimum_commission": config.costs.minimum_commission,
             "slippage_bps": config.costs.slippage_bps,
+            "slippage_scenarios_bps": list(config.costs.slippage_scenarios_bps),
+            "optimization_objective": config.optimization.objective,
+            "selection_splits": ["train", "validation"],
+            "holdout_splits": ["test", "forward"],
+            "benchmark_ablation_base": "selected_params",
             "allow_short": config.strategy.allow_short,
             "breakout_buffer_bps": config.strategy.breakout_buffer_bps,
             "volume_winsorize_quantile": config.strategy.volume_winsorize_quantile,
@@ -329,6 +364,7 @@ def run_research_pipeline(
         "best_params": best_params,
         "optimization_results": optimization["optimization_results"],
         "sensitivity": optimization["sensitivity"],
+        "cost_sensitivity": optimization["cost_sensitivity"],
         "split_metrics": optimization["split_metrics"],
         "segment_metrics": segment_metrics,
         "benchmark_metrics": benchmark_metrics,
@@ -355,7 +391,7 @@ def _research_params(config: BollingerConfig, params: dict) -> dict:
     return merged
 
 
-def _benchmark_metrics(bars: pd.DataFrame, config: BollingerConfig) -> list[dict]:
+def _benchmark_metrics(bars: pd.DataFrame, config: BollingerConfig, best_params: dict) -> list[dict]:
     names = []
     if config.benchmarks.run_buy_hold:
         names.append("buy_hold")
@@ -363,6 +399,8 @@ def _benchmark_metrics(bars: pd.DataFrame, config: BollingerConfig) -> list[dict
         names.append("no_volume")
     if config.benchmarks.run_no_bandwidth:
         names.append("no_bandwidth")
+    if config.benchmarks.run_long_only:
+        names.append("long_only")
     if config.benchmarks.run_donchian:
         names.append("donchian")
     rows = []
@@ -375,6 +413,7 @@ def _benchmark_metrics(bars: pd.DataFrame, config: BollingerConfig) -> list[dict
             config.costs.minimum_commission,
             config.costs.slippage_bps,
             config.benchmarks.donchian_period,
+            _research_params(config, best_params),
         )
         rows.append({"name": name, **result.metrics})
     return rows
