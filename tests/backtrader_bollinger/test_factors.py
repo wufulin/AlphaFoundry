@@ -76,6 +76,20 @@ def test_frozen_base_params_reject_arbitrary_fields():
         )
 
 
+def test_frozen_base_params_reject_valid_but_non_p0052_values():
+    with pytest.raises(ValueError, match="exactly match frozen stage-one p0052"):
+        validate_base_params(
+            {
+                "bb_period": 30,
+                "bb_devfactor": 2.2,
+                "bandwidth_lookback": 120,
+                "bandwidth_quantile": 0.1,
+                "volume_sma_period": 20,
+                "volume_multiplier": 1.5,
+            }
+        )
+
+
 def test_promotion_gate_keeps_baseline_when_rank_winner_loses_a_robustness_gate():
     baseline = {
         "profile_id": "baseline",
