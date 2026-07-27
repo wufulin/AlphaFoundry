@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 
-BASE_PARAMETER_NAMES = frozenset(
+FROZEN_STAGE_ONE_PARAMS = MappingProxyType(
     {
-        "bb_period",
-        "bb_devfactor",
-        "bandwidth_lookback",
-        "bandwidth_quantile",
-        "volume_sma_period",
-        "volume_multiplier",
+        "bb_period": 20,
+        "bb_devfactor": 2.0,
+        "bandwidth_lookback": 90,
+        "bandwidth_quantile": 0.15,
+        "volume_sma_period": 20,
+        "volume_multiplier": 1.2,
     }
 )
+BASE_PARAMETER_NAMES = frozenset(FROZEN_STAGE_ONE_PARAMS)
 
 
 @dataclass(frozen=True)
@@ -127,19 +129,16 @@ def validate_base_params(params: dict[str, Any]) -> None:
             details.append(f"unsupported={','.join(extra)}")
         raise ValueError(f"factor base_params must be the frozen stage-one parameter set ({'; '.join(details)})")
 
-    if int(params["bb_period"]) < 2:
-        raise ValueError("bb_period must be at least 2")
-    if float(params["bb_devfactor"]) <= 0:
-        raise ValueError("bb_devfactor must be positive")
-    if int(params["bandwidth_lookback"]) < 2:
-        raise ValueError("bandwidth_lookback must be at least 2")
-    quantile = float(params["bandwidth_quantile"])
-    if not 0 < quantile <= 1:
-        raise ValueError("bandwidth_quantile must be in (0, 1]")
-    if int(params["volume_sma_period"]) < 2:
-        raise ValueError("volume_sma_period must be at least 2")
-    if float(params["volume_multiplier"]) < 0:
-        raise ValueError("volume_multiplier must be non-negative")
+    mismatches = [
+        f"{name}={params[name]!r} (expected {expected!r})"
+        for name, expected in FROZEN_STAGE_ONE_PARAMS.items()
+        if params[name] != expected
+    ]
+    if mismatches:
+        raise ValueError(
+            "factor base_params must exactly match frozen stage-one p0052: "
+            + ", ".join(mismatches)
+        )
 
 
 def factor_library_rows(profile_ids: tuple[str, ...]) -> list[dict[str, Any]]:
