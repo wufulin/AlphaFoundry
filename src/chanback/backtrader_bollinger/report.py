@@ -127,12 +127,13 @@ def build_factor_markdown_report(payload: dict) -> str:
     reason_lines = "\n".join(f"- {reason}" for reason in reasons) or "- No reason recorded."
     return "\n".join(
         [
-            "# Backtrader TSLA Controlled Factor Experiment",
+            "# Backtrader TSLA Governed Factor Experiment",
             "",
             "## Protocol",
             f"- Symbol: {metadata.get('symbol', '')}",
             f"- Experiment ID: `{manifest.get('experiment_id', '')}`",
             f"- Protocol: `{manifest.get('protocol_version', '')}`",
+            f"- Protocol fingerprint: `{manifest.get('protocol_fingerprint', '')}`",
             "- Bollinger parameters: frozen from stage one.",
             "- Selection data: train (2015-2019) and validation (2020-2021) only.",
             "- Candidate source: static factor whitelist; no LLM, generated formula, or code mutation.",

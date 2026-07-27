@@ -39,6 +39,15 @@ GOVERNANCE_PROTOCOL = MappingProxyType(
         "incremental_test": "paired_moving_block_bootstrap_mean_daily_return",
     }
 )
+REGISTERED_PROFILE_IDS = (
+    "baseline",
+    "long_only",
+    "short_trend_gate",
+    "directional_trend_gate",
+    "volume_off",
+    "volume_zscore_0",
+    "volume_zscore_05",
+)
 HYPOTHESIS_ID_BY_PROFILE = MappingProxyType(
     {
         "baseline": "control",
@@ -64,6 +73,7 @@ def build_experiment_manifest(bars: pd.DataFrame, config: BollingerConfig) -> di
     profiles = resolve_factor_profiles(config.factor_experiments.profiles)
     budget = validate_search_budget(profiles)
     development_fingerprint = _development_data_fingerprint(bars)
+    protocol_fingerprint = _stable_hash(dict(GOVERNANCE_PROTOCOL))
     candidate_rows = [
         {
             "profile_id": profile.profile_id,
@@ -90,6 +100,7 @@ def build_experiment_manifest(bars: pd.DataFrame, config: BollingerConfig) -> di
         {
             "protocol_version": GOVERNANCE_PROTOCOL["protocol_version"],
             "family_id": GOVERNANCE_PROTOCOL["family_id"],
+            "protocol_fingerprint": protocol_fingerprint,
             "development_data_fingerprint": development_fingerprint,
             "candidate_set_fingerprint": candidate_set_fingerprint,
             "config_fingerprint": config_fingerprint,
@@ -102,6 +113,7 @@ def build_experiment_manifest(bars: pd.DataFrame, config: BollingerConfig) -> di
         "experiment_id": experiment_id,
         "protocol_version": GOVERNANCE_PROTOCOL["protocol_version"],
         "family_id": GOVERNANCE_PROTOCOL["family_id"],
+        "protocol_fingerprint": protocol_fingerprint,
         "development_data_fingerprint": development_fingerprint,
         "candidate_set_fingerprint": candidate_set_fingerprint,
         "config_fingerprint": config_fingerprint,
@@ -128,6 +140,15 @@ def validate_search_budget(profiles: list[FactorProfile]) -> dict[str, Any]:
     profile_ids = [profile.profile_id for profile in profiles]
     if len(profile_ids) != len(set(profile_ids)):
         raise ValueError("factor profile IDs must be unique")
+    registered = set(REGISTERED_PROFILE_IDS)
+    supplied = set(profile_ids)
+    if supplied != registered or len(profile_ids) != len(REGISTERED_PROFILE_IDS):
+        missing = ", ".join(sorted(registered - supplied)) or "none"
+        extra = ", ".join(sorted(supplied - registered)) or "none"
+        raise ValueError(
+            "stage-three candidate family must exactly match the registered profiles; "
+            f"missing={missing}; extra={extra}"
+        )
     if profile_ids.count("baseline") != 1:
         raise ValueError("search budget requires exactly one baseline profile")
     if len(profiles) > int(GOVERNANCE_PROTOCOL["max_candidates"]):
@@ -325,6 +346,8 @@ def register_experiment(ledger_path: Path, manifest: dict[str, Any]) -> dict[str
                 != manifest["candidate_set_fingerprint"]
                 or event.get("config_fingerprint") != manifest["config_fingerprint"]
                 or event.get("protocol_version") != manifest["protocol_version"]
+                or event.get("protocol_fingerprint")
+                != manifest["protocol_fingerprint"]
             )
         ]
         if mismatched:
@@ -340,6 +363,7 @@ def register_experiment(ledger_path: Path, manifest: dict[str, Any]) -> dict[str
             "experiment_id": manifest["experiment_id"],
             "family_id": manifest["family_id"],
             "protocol_version": manifest["protocol_version"],
+            "protocol_fingerprint": manifest["protocol_fingerprint"],
             "development_data_fingerprint": manifest["development_data_fingerprint"],
             "candidate_set_fingerprint": manifest["candidate_set_fingerprint"],
             "config_fingerprint": manifest["config_fingerprint"],
@@ -462,10 +486,30 @@ def _development_data_fingerprint(bars: pd.DataFrame) -> str:
         if column in work
     ]
     work = work[columns].copy()
+    for column in ("development_split", "symbol"):
+        if column in work:
+            work[column] = work[column].astype("string").fillna("")
     if "ts" in work:
-        work["ts"] = pd.to_datetime(work["ts"], utc=True).astype("int64")
+        work["ts"] = pd.to_datetime(
+            work["ts"], utc=True, errors="raise"
+        ).astype("int64")
+    for column in ("open", "high", "low", "close", "volume"):
+        if column in work:
+            work[column] = pd.to_numeric(
+                work[column], errors="raise"
+            ).astype("float64")
+    work = work.sort_values(
+        columns,
+        kind="mergesort",
+        na_position="last",
+    ).reset_index(drop=True)
     hashed = pd.util.hash_pandas_object(work, index=False).to_numpy(dtype="uint64")
-    return hashlib.sha256(hashed.tobytes()).hexdigest()
+    digest = hashlib.sha256()
+    digest.update(
+        json.dumps(columns, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    )
+    digest.update(hashed.tobytes())
+    return digest.hexdigest()
 
 
 def _concatenate_split_returns(split_returns: dict[str, pd.Series]) -> pd.Series:

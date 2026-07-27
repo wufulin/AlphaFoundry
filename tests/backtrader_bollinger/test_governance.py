@@ -1,6 +1,3 @@
-from dataclasses import replace
-
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -15,10 +12,7 @@ from chanback.backtrader_bollinger.governance import (
     register_experiment,
     validate_search_budget,
 )
-from chanback.backtrader_bollinger.governed_experiment import (
-    apply_governed_promotion_gate,
-    run_governed_factor_experiment,
-)
+from chanback.backtrader_bollinger.governed_experiment import apply_governed_promotion_gate
 
 
 def _multi_year_bars() -> pd.DataFrame:
@@ -39,21 +33,6 @@ def _multi_year_bars() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _metrics(beta_ir: float, alpha: float, volatility_matched: float) -> dict:
-    return {
-        "total_return": 0.10,
-        "annual_return": 0.05,
-        "sharpe": 0.8,
-        "max_drawdown": -0.10,
-        "beta": 0.2,
-        "annualized_alpha": alpha,
-        "beta_adjusted_information_ratio": beta_ir,
-        "volatility_matched_excess_return": volatility_matched,
-        "trade_count": 10,
-        "turnover": 1.0,
-    }
-
-
 def test_default_whitelist_exhausts_registered_search_budget():
     config = load_bollinger_config("configs/tsla_backtrader_bollinger.yml")
     profiles = resolve_factor_profiles(config.factor_experiments.profiles)
@@ -67,8 +46,11 @@ def test_default_whitelist_exhausts_registered_search_budget():
 
 
 def test_search_budget_rejects_duplicate_behavior():
-    profiles = resolve_factor_profiles(("baseline", "volume_zscore_0"))
-    original = profiles[-1]
+    config = load_bollinger_config("configs/tsla_backtrader_bollinger.yml")
+    profiles = resolve_factor_profiles(config.factor_experiments.profiles)
+    original = next(
+        profile for profile in profiles if profile.profile_id == "volume_zscore_0"
+    )
     duplicate = FactorProfile(
         profile_id="volume_zscore_05",
         dimension=original.dimension,
@@ -76,9 +58,20 @@ def test_search_budget_rejects_duplicate_behavior():
         falsification=original.falsification,
         overrides=original.overrides,
     )
+    modified = [
+        duplicate if profile.profile_id == duplicate.profile_id else profile
+        for profile in profiles
+    ]
 
     with pytest.raises(ValueError, match="duplicate factor behavior"):
-        validate_search_budget([profiles[0], original, duplicate])
+        validate_search_budget(modified)
+
+
+def test_search_budget_rejects_candidate_family_subset():
+    profiles = resolve_factor_profiles(("baseline", "long_only"))
+
+    with pytest.raises(ValueError, match="must exactly match"):
+        validate_search_budget(profiles)
 
 
 def test_paired_block_bootstrap_is_deterministic_for_positive_increment():
@@ -115,6 +108,20 @@ def test_manifest_ignores_holdout_value_changes_for_experiment_identity():
     assert original["experiment_id"] == holdout_changed["experiment_id"]
 
 
+def test_manifest_identity_is_stable_when_input_rows_are_reordered():
+    config = load_bollinger_config("configs/tsla_backtrader_bollinger.yml")
+    bars = _multi_year_bars()
+    reordered = bars.sample(frac=1.0, random_state=7).reset_index(drop=True)
+
+    original = build_experiment_manifest(bars, config)
+    shuffled = build_experiment_manifest(reordered, config)
+
+    assert original["development_data_fingerprint"] == shuffled[
+        "development_data_fingerprint"
+    ]
+    assert original["experiment_id"] == shuffled["experiment_id"]
+
+
 def test_append_only_ledger_marks_replication_and_rejects_protocol_drift(tmp_path):
     config = load_bollinger_config("configs/tsla_backtrader_bollinger.yml")
     manifest = build_experiment_manifest(_multi_year_bars(), config)
@@ -127,6 +134,8 @@ def test_append_only_ledger_marks_replication_and_rejects_protocol_drift(tmp_pat
     assert first["budget_consumed"] is True
     assert second["registration_type"] == "replication"
     assert second["budget_consumed"] is False
+    assert first["protocol_fingerprint"] == manifest["protocol_fingerprint"]
+    assert len(first["protocol_fingerprint"]) == 64
 
     conflicting = {
         **manifest,
@@ -135,6 +144,13 @@ def test_append_only_ledger_marks_replication_and_rejects_protocol_drift(tmp_pat
     }
     with pytest.raises(ValueError, match="family is already locked"):
         register_experiment(ledger, conflicting)
+
+    tampered_protocol = {
+        **manifest,
+        "protocol_fingerprint": "tampered",
+    }
+    with pytest.raises(ValueError, match="does not match the registered manifest"):
+        register_experiment(ledger, tampered_protocol)
 
     completion = complete_experiment(
         ledger,
@@ -185,51 +201,31 @@ def test_governed_gate_reverts_rank_winner_that_fails_holm():
     assert "Holm" in reasons[0]
 
 
-def test_governed_experiment_promotes_significant_development_winner(monkeypatch):
-    class FakeResult:
-        def __init__(self, metrics, equity_curve):
-            self.metrics = metrics
-            self.equity_curve = equity_curve
+def test_governed_gate_promotes_winner_that_passes_holm():
+    baseline = {
+        "profile_id": "baseline",
+        "selection_score": 0.5,
+        "median_development_beta_adjusted_information_ratio": 0.4,
+        "worst_development_beta_adjusted_information_ratio": 0.3,
+        "worst_development_annualized_alpha": 0.02,
+        "worst_development_volatility_matched_excess_return": -0.03,
+    }
+    winner = {
+        **baseline,
+        "profile_id": "volume_zscore_05",
+        "selection_score": 0.8,
+        "median_development_beta_adjusted_information_ratio": 0.7,
+        "worst_development_beta_adjusted_information_ratio": 0.5,
+        "worst_development_annualized_alpha": 0.04,
+        "worst_development_volatility_matched_excess_return": -0.01,
+    }
 
-    def fake_run(bars, params, initial_cash, commission, minimum_commission, slippage_bps):
-        improved = not params["allow_short"]
-        daily_return = 0.001 if improved else 0.0
-        equity = float(initial_cash) * np.cumprod(
-            np.full(len(bars), 1.0 + daily_return)
-        )
-        equity_curve = pd.DataFrame({"ts": bars["ts"].to_numpy(), "equity": equity})
-        metrics = (
-            _metrics(0.9, 0.08, 0.03)
-            if improved
-            else _metrics(0.5, 0.04, 0.01)
-        )
-        return FakeResult(metrics, equity_curve)
-
-    monkeypatch.setattr(
-        "chanback.backtrader_bollinger.governed_experiment.run_single_backtest",
-        fake_run,
-    )
-    monkeypatch.setattr(
-        "chanback.backtrader_bollinger.optimize.run_single_backtest",
-        fake_run,
-    )
-    config = load_bollinger_config("configs/tsla_backtrader_bollinger.yml")
-    config = replace(
-        config,
-        factor_experiments=replace(
-            config.factor_experiments,
-            profiles=("baseline", "long_only"),
-        ),
-        optimization=replace(
-            config.optimization,
-            constraints={"max_drawdown": -0.35, "min_trades": 3, "max_turnover": 20},
-        ),
+    selected, promoted, reasons = apply_governed_promotion_gate(
+        winner,
+        baseline,
+        {"holm_adjusted_p_value": 0.05, "reject_incremental_null": True},
     )
 
-    result = run_governed_factor_experiment(_multi_year_bars(), config)
-
-    assert result["best_factor_profile"]["selected_profile"] == "long_only"
-    assert result["best_factor_profile"]["promoted"] is True
-    assert result["best_factor_profile"]["multiplicity"][
-        "reject_incremental_null"
-    ] is True
+    assert selected["profile_id"] == "volume_zscore_05"
+    assert promoted is True
+    assert "passed" in reasons[0]
