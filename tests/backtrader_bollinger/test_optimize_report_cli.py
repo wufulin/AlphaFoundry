@@ -1,10 +1,15 @@
 import pandas as pd
+import pytest
 import yaml
 import json
 from typer.testing import CliRunner
 
 from chanback.cli import app
-from chanback.backtrader_bollinger.optimize import choose_best_params, split_bars
+from chanback.backtrader_bollinger.optimize import (
+    build_cost_sensitivity,
+    choose_best_params,
+    split_bars,
+)
 from chanback.backtrader_bollinger.report import build_markdown_report, write_research_outputs
 
 
@@ -35,38 +40,103 @@ def test_split_bars_uses_fixed_train_validation_test_forward_dates():
     assert splits["forward"]["ts"].min().year == 2024
 
 
-def test_choose_best_params_uses_validation_and_constraints():
+def _candidate(
+    params_id: str,
+    train_ir: float,
+    validation_ir: float,
+    train_alpha: float,
+    validation_alpha: float,
+    train_volatility_matched_excess: float = 0.05,
+    validation_volatility_matched_excess: float = 0.06,
+    validation_drawdown: float = -0.10,
+    validation_trades: int = 8,
+    validation_turnover: float = 2.0,
+) -> dict:
+    return {
+        "params_id": params_id,
+        "train_beta_adjusted_information_ratio": train_ir,
+        "validation_beta_adjusted_information_ratio": validation_ir,
+        "train_annualized_alpha": train_alpha,
+        "validation_annualized_alpha": validation_alpha,
+        "train_volatility_matched_excess_return": train_volatility_matched_excess,
+        "validation_volatility_matched_excess_return": validation_volatility_matched_excess,
+        "train_max_drawdown": -0.12,
+        "validation_max_drawdown": validation_drawdown,
+        "train_trade_count": 10,
+        "validation_trade_count": validation_trades,
+        "train_turnover": 2.5,
+        "validation_turnover": validation_turnover,
+    }
+
+
+def test_choose_best_params_prefers_cross_fold_robustness():
     rows = [
-        {
-            "params_id": "overfit",
-            "validation_sharpe": 3.0,
-            "validation_excess_return": 0.2,
-            "validation_max_drawdown": -0.60,
-            "validation_trade_count": 10,
-            "validation_turnover": 3,
-        },
-        {
-            "params_id": "thin",
-            "validation_sharpe": 2.5,
-            "validation_excess_return": 0.1,
-            "validation_max_drawdown": -0.10,
-            "validation_trade_count": 1,
-            "validation_turnover": 1,
-        },
-        {
-            "params_id": "robust",
-            "validation_sharpe": 1.2,
-            "validation_excess_return": 0.08,
-            "validation_max_drawdown": -0.12,
-            "validation_trade_count": 8,
-            "validation_turnover": 2,
-        },
+        _candidate("validation_spike", -1.0, 4.0, -0.05, 0.30),
+        _candidate("robust", 0.9, 1.1, 0.08, 0.10),
+        _candidate("thin", 1.5, 1.6, 0.12, 0.14, validation_trades=1),
     ]
 
     best = choose_best_params(rows, constraints={"max_drawdown": -0.35, "min_trades": 3, "max_turnover": 20})
 
     assert best["params_id"] == "robust"
     assert best["passes_constraints"] is True
+    assert best["pareto_front"] is True
+    assert 0.0 <= best["selection_score"] <= 1.0
+
+
+def test_choose_best_params_rejects_pool_when_no_candidate_passes():
+    rows = [_candidate("failed", 1.0, 1.0, 0.1, 0.1, validation_drawdown=-0.80)]
+
+    with pytest.raises(ValueError, match="no parameter results passed constraints"):
+        choose_best_params(rows, constraints={"max_drawdown": -0.35, "min_trades": 3, "max_turnover": 20})
+
+
+def test_cost_sensitivity_runs_frozen_params_across_configured_scenarios(monkeypatch):
+    calls = []
+
+    class FakeResult:
+        metrics = {"total_return": 0.1, "beta_adjusted_information_ratio": 0.5}
+
+    def fake_run_single_backtest(bars, params, initial_cash, commission, minimum_commission, slippage_bps):
+        calls.append((len(bars), params["bb_period"], slippage_bps))
+        return FakeResult()
+
+    monkeypatch.setattr(
+        "chanback.backtrader_bollinger.optimize.run_single_backtest",
+        fake_run_single_backtest,
+    )
+    config = _small_config()
+    config["costs"]["slippage_scenarios_bps"] = [0, 5, 10]
+    from chanback.backtrader_bollinger.config import (
+        BenchmarkConfig,
+        BollingerConfig,
+        CostConfig,
+        DataConfig,
+        OptimizationConfig,
+        PortfolioConfig,
+        ReportConfig,
+        RiskConfig,
+        StrategyConfig,
+    )
+
+    cfg = BollingerConfig(
+        symbol="TSLA",
+        data=DataConfig(**config["data"]),
+        portfolio=PortfolioConfig(**config["portfolio"]),
+        costs=CostConfig(**config["costs"]),
+        strategy=StrategyConfig(**config["strategy"]),
+        risk=RiskConfig(**config["risk"]),
+        optimization=OptimizationConfig(**config["optimization"]),
+        benchmarks=BenchmarkConfig(**config["benchmarks"]),
+        report=ReportConfig(**config["report"]),
+    )
+
+    rows = build_cost_sensitivity(_multi_year_bars(), cfg, {"bb_period": 20})
+
+    assert len(rows) == 12
+    assert {row["split"] for row in rows} == {"train", "validation", "test", "forward"}
+    assert {row["slippage_bps"] for row in rows} == {0, 5, 10}
+    assert len(calls) == 12
 
 
 def test_write_research_outputs_creates_required_files(tmp_path):
@@ -76,6 +146,7 @@ def test_write_research_outputs_creates_required_files(tmp_path):
         "best_params": {"params_id": "p0000", "bb_period": 20},
         "optimization_results": [{"params_id": "p0000", "validation_sharpe": 1.0}],
         "sensitivity": [{"param": "bb_period", "value": 20, "validation_sharpe": 1.0}],
+        "cost_sensitivity": [{"split": "test", "slippage_bps": 10, "total_return": 0.08}],
         "split_metrics": [{"split": "test", "sharpe": 0.5}],
         "segment_metrics": [{"segment": "2022-2023", "total_return": 0.1}],
         "benchmark_metrics": [{"name": "buy_hold", "total_return": 0.2}],
@@ -93,6 +164,7 @@ def test_write_research_outputs_creates_required_files(tmp_path):
         "best_params.json",
         "optimization_results.csv",
         "sensitivity.csv",
+        "cost_sensitivity.csv",
         "split_metrics.csv",
         "segment_metrics.csv",
         "benchmark_metrics.csv",
@@ -111,8 +183,18 @@ def test_markdown_report_flags_mixed_forward_performance():
             "metadata": {"symbol": "TSLA", "target_timeframe": "1D"},
             "best_params": {"params_id": "p0000"},
             "split_metrics": [
-                {"split": "test", "sharpe": 0.8, "excess_return": 0.39},
-                {"split": "forward", "sharpe": 0.47, "excess_return": -0.49},
+                {
+                    "split": "test",
+                    "beta_adjusted_information_ratio": 0.8,
+                    "annualized_alpha": 0.12,
+                    "volatility_matched_excess_return": 0.04,
+                },
+                {
+                    "split": "forward",
+                    "beta_adjusted_information_ratio": 0.47,
+                    "annualized_alpha": -0.03,
+                    "volatility_matched_excess_return": -0.02,
+                },
             ],
             "benchmark_metrics": [],
         }
@@ -121,6 +203,33 @@ def test_markdown_report_flags_mixed_forward_performance():
     assert "mixed out-of-sample" in report
     assert "forward" in report
     assert "improved out-of-sample" not in report
+
+
+def test_markdown_report_does_not_claim_alpha_when_volatility_matched_excess_is_negative():
+    report = build_markdown_report(
+        {
+            "metadata": {"symbol": "TSLA", "target_timeframe": "1D"},
+            "best_params": {"params_id": "p0000"},
+            "split_metrics": [
+                {
+                    "split": "test",
+                    "beta_adjusted_information_ratio": 0.8,
+                    "annualized_alpha": 0.12,
+                    "volatility_matched_excess_return": -0.01,
+                },
+                {
+                    "split": "forward",
+                    "beta_adjusted_information_ratio": 0.5,
+                    "annualized_alpha": 0.05,
+                    "volatility_matched_excess_return": -0.02,
+                },
+            ],
+            "benchmark_metrics": [],
+        }
+    )
+
+    assert "did not prove" in report
+    assert "produced positive" not in report
 
 
 def test_cli_runs_from_cached_alpaca_file(tmp_path):
@@ -151,6 +260,10 @@ def test_cli_runs_from_cached_alpaca_file(tmp_path):
     assert (out / "report.md").exists()
     metadata = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["slippage_bps"] == 0
+    assert metadata["slippage_scenarios_bps"] == [2, 5, 10]
+    assert metadata["selection_splits"] == ["train", "validation"]
+    assert metadata["holdout_splits"] == ["test", "forward"]
+    assert metadata["benchmark_ablation_base"] == "selected_params"
     assert metadata["allow_short"] is True
     assert "volume_winsorize_quantile" in metadata
     assert metadata["stop_loss_atr"] == 2.0
@@ -183,6 +296,13 @@ def _small_config() -> dict:
             "constraints": {"max_drawdown": -0.80, "min_trades": 0, "max_turnover": 100},
             "objective": "validation_risk_adjusted_excess",
         },
-        "benchmarks": {"run_buy_hold": True, "run_no_volume": True, "run_no_bandwidth": True, "run_donchian": True, "donchian_period": 55},
+        "benchmarks": {
+            "run_buy_hold": True,
+            "run_no_volume": True,
+            "run_no_bandwidth": True,
+            "run_long_only": True,
+            "run_donchian": True,
+            "donchian_period": 55,
+        },
         "report": {"max_signal_rows": 200},
     }

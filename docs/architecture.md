@@ -32,9 +32,11 @@ flowchart LR
   C --> D["resample_daily or resample_ohlcv"]
   D --> E["Backtrader PandasData"]
   E --> F["BollingerBandwidthStrategy"]
-  F --> G["run_optimization"]
-  G --> H["benchmarks and segment metrics"]
-  H --> I["write_research_outputs"]
+  F --> G["development-only parameter evaluation"]
+  G --> H["hard gates and robust Pareto ranking"]
+  H --> I["freeze selected parameters"]
+  I --> J["test, forward, ablations, and cost stress"]
+  J --> K["write_research_outputs"]
 ```
 
 实际调用链：
@@ -42,9 +44,11 @@ flowchart LR
 1. `src/chanback/cli.py` 的 `run_backtrader_bollinger_cmd` 读取配置、加载或拉取数据、准备 K 线、运行研究 pipeline，并写出报告。
 2. `src/chanback/backtrader_bollinger/data.py` 的 `load_or_fetch_bars` 复用 `CsvProvider` / `AlpacaProvider`，`prepare_backtrader_bars` 统一 UTC 时间戳、RTH 过滤、日线或目标周期重采样和数据质量诊断；缓存 CSV/Parquet 的 `start` / `end` 过滤在 `CsvProvider` 内统一转成 UTC 时间戳后比较。
 3. `src/chanback/backtrader_bollinger/strategy.py` 的 `BollingerBandwidthStrategy` 计算布林轨、BandWidth、成交量确认、ATR 止损/移动止损、风险预算仓位和出入场信号；信号仅基于已完成 K 线收盘确认。
-4. `src/chanback/backtrader_bollinger/optimize.py` 的 `run_optimization` 只用训练集和验证集选择参数，再输出测试集和前推观察集表现。
-5. `src/chanback/backtrader_bollinger/runner.py` 的 `run_research_pipeline` 汇总主策略、buy-and-hold、无成交量、无 BandWidth 和 Donchian 基准。
-6. `src/chanback/backtrader_bollinger/report.py` 的 `write_research_outputs` 写出 metadata、数据质量、最优参数、优化结果、敏感性、split/segment/benchmark 指标、权益、回撤、交易、信号和 `report.md`；`report.md` 的最终结论同时检查 test 与 forward 分段的 Sharpe 和相对买入持有超额收益。
+4. `src/chanback/backtrader_bollinger/metrics.py` 对齐策略与 TSLA 日收益，除绝对收益指标外，还计算满仓主动 Information Ratio、市场 beta、beta 调整年化 alpha、beta 调整 Information Ratio 和波动率匹配超额收益，从而把信号质量与仓位大小分开观察。
+5. `src/chanback/backtrader_bollinger/optimize.py` 的 `run_optimization` 只用训练集和验证集构造开发期指标；先执行回撤、交易数、换手等硬门槛，再对跨开发折 IR、alpha、波动率匹配超额收益、回撤、换手和稳定性做无量纲百分位排名，并从非支配 Pareto 候选中选择参数。没有候选通过门槛时明确失败，不降级选择失败候选。
+6. 参数冻结后，`run_optimization` 才运行测试集、前推观察集和 `2/5/10 bps` 等配置化滑点压力场景。`test` 与 `forward` 指标不会进入参数排名。
+7. `src/chanback/backtrader_bollinger/runner.py` 的 `run_research_pipeline` 汇总主策略、buy-and-hold、无成交量、无 BandWidth、long-only 和 Donchian 基准；策略消融基准统一从同一组已选参数派生，只改变被消融的维度。
+8. `src/chanback/backtrader_bollinger/report.py` 的 `write_research_outputs` 写出 metadata、数据质量、最优参数及其选择摘要、优化结果、参数敏感性、成本敏感性、split/segment/benchmark 指标、权益、回撤、交易、信号和 `report.md`；最终结论同时检查 test 与 forward 分段的 beta 调整 Information Ratio、年化 alpha 和波动率匹配超额收益，避免只选择对策略有利的风险口径。
 
 ### 数据与执行约束
 
@@ -63,6 +67,7 @@ flowchart LR
 - `best_params.json`
 - `optimization_results.csv`
 - `sensitivity.csv`
+- `cost_sensitivity.csv`
 - `split_metrics.csv`
 - `segment_metrics.csv`
 - `benchmark_metrics.csv`
@@ -91,6 +96,8 @@ flowchart LR
 - pipeline 对结构不足的 smoke fixture 使用 `source=system` 的 bootstrap 信号，以验证真实 engine/metrics/report 链路；正式研究结论必须依赖 strategy 信号和完整 audit。
 - 第一版 `merge_inclusions` 与 `build_pens` 为可审计的保守实现，性能优化需在全量 TSLA 数据上重新评估。
 - Backtrader 布林带路径的样本外结论依赖真实 Alpaca 数据质量；当前测试使用合成数据和缓存文件验证工程行为，不声称 TSLA 实盘收益。
+- beta 调整指标使用零无风险利率和线性单因子近似，适合分离低仓位与方向暴露，但不能替代后续的市场状态因子、多重检验控制和真正未观察的纸面交易锁箱。
+- `2022-2026` 的历史结果已经被研究过程观察，只能作为历史稳健性证据，不能重新声明为全新的未触碰样本外数据。
 - Alpaca API 访问需要 `APCA_API_KEY_ID` 和 `APCA_API_SECRET_KEY`；离线复现应使用已缓存的 Alpaca 文件。
 - Backtrader 离线做空不等同于真实 Alpaca 账户可卖空，真实可执行性取决于账户类型、可借券和权限。
 
@@ -99,4 +106,5 @@ flowchart LR
 - 配置: `pyproject.toml`, `configs/tsla_chanlun.yml`, `configs/tsla_daily.yml`, `configs/tsla_backtrader_bollinger.yml`
 - 缠论核心代码: `src/chanback/data/*`, `src/chanback/chanlun/*`, `src/chanback/strategy/chanlun_strategy.py`, `src/chanback/backtest/*`, `src/chanback/pipeline.py`
 - Backtrader 核心代码: `src/chanback/backtrader_bollinger/*`, `src/chanback/cli.py`
+- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`
 - 测试: `tests/data`, `tests/chanlun`, `tests/strategy`, `tests/backtest`, `tests/test_pipeline.py`, `tests/backtrader_bollinger`

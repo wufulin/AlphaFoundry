@@ -49,3 +49,17 @@ chanback run-backtrader-bollinger \
 ```
 
 The report records symbol, date range, timeframe, Alpaca data source/cache path, adjustment, RTH filtering, costs, slippage, optimized parameters, split performance, benchmark comparison, trades, signals, equity, and drawdown.
+
+Parameter selection uses only the `train` and `validation` splits. The evaluator
+aligns strategy and TSLA daily returns and reports full-investment active
+Information Ratio, market beta, beta-adjusted annualized alpha, beta-adjusted
+Information Ratio, and volatility-matched excess return. The volatility-matched
+view remains a separate confirmation instead of being collapsed into the
+beta-adjusted view. Selection applies hard
+constraints before a dimensionless cross-development-fold robustness ranking;
+`test` and `forward` remain excluded until the parameters are frozen.
+
+The output also includes `cost_sensitivity.csv` for the configured slippage
+scenarios and a `long_only` ablation derived from the same selected parameters.
+The evaluation decision is documented in
+`docs/adr/0001-beta-adjusted-development-ranking.md`.
