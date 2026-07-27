@@ -304,6 +304,7 @@ def test_factor_cli_runs_from_cached_alpaca_file(tmp_path):
     src = tmp_path / "alpaca_tsla.parquet"
     out = tmp_path / "factor-out"
     cfg = tmp_path / "cfg.yml"
+    ledger = tmp_path / "experiment-ledger.jsonl"
     _multi_year_bars().to_parquet(src)
     cfg.write_text(yaml.safe_dump(_small_config()), encoding="utf-8")
 
@@ -319,6 +320,8 @@ def test_factor_cli_runs_from_cached_alpaca_file(tmp_path):
             str(out),
             "--config",
             str(cfg),
+            "--ledger",
+            str(ledger),
         ],
     )
 
@@ -326,10 +329,15 @@ def test_factor_cli_runs_from_cached_alpaca_file(tmp_path):
     profile = json.loads((out / "best_factor_profile.json").read_text(encoding="utf-8"))
     metadata = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
     assert profile["selected_profile"] in {"baseline", "long_only"}
-    assert metadata["experiment_type"] == "controlled_factor_whitelist"
+    assert metadata["experiment_type"] == "governed_factor_whitelist"
     assert metadata["llm_used"] is False
+    assert (out / "experiment_manifest.json").exists()
+    assert (out / "search_budget.json").exists()
+    assert (out / "multiplicity_results.csv").exists()
+    assert (out / "ledger_event.json").exists()
     assert (out / "incremental_split_metrics.csv").exists()
     assert (out / "report.md").exists()
+    assert len(ledger.read_text(encoding="utf-8").splitlines()) == 2
 
 
 def _small_config() -> dict:

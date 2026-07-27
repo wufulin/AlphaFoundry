@@ -83,3 +83,25 @@ frozen, the command writes selected-versus-baseline test/forward metrics,
 incremental evidence, cost sensitivity, trades, signals, and `report.md`.
 The control protocol is documented in
 `docs/adr/0002-controlled-factor-whitelist.md`.
+
+## Research Governance
+
+Stage three adds a locked research protocol before any LLM integration. The
+factor command now enforces candidate and hypothesis budgets, tests paired
+development-period incremental returns with a moving-block bootstrap, and
+applies Holm-Bonferroni familywise correction before revealing holdouts.
+
+```sh
+chanback run-backtrader-bollinger-factors \
+  --input data/cache/TSLA_1d.parquet \
+  --symbol TSLA \
+  --out outputs/tsla_backtrader_bollinger_stage3 \
+  --ledger outputs/research_ledger/backtrader_bollinger_factors.jsonl \
+  --config configs/tsla_backtrader_bollinger.yml
+```
+
+The append-only JSONL ledger locks the candidate family for a development-data
+fingerprint. Exact reruns are replications and do not consume a second search
+budget; candidate, configuration, or protocol drift is rejected. Holdout
+metrics are deliberately omitted from ledger events. The decision is documented
+in `docs/adr/0003-factor-research-governance.md`.

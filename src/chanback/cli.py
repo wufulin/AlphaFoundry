@@ -8,7 +8,13 @@ import yaml
 from chanback.data.providers import AlpacaProvider, CsvProvider, PolygonProvider
 from chanback.backtrader_bollinger.config import load_bollinger_config
 from chanback.backtrader_bollinger.data import load_or_fetch_bars, prepare_backtrader_bars
-from chanback.backtrader_bollinger.factor_experiment import run_factor_research_pipeline
+from chanback.backtrader_bollinger.governed_experiment import run_governed_factor_research_pipeline
+from chanback.backtrader_bollinger.governance import (
+    build_experiment_manifest,
+    complete_experiment,
+    fail_experiment,
+    register_experiment,
+)
 from chanback.backtrader_bollinger.report import write_factor_outputs, write_research_outputs
 from chanback.backtrader_bollinger.runner import run_research_pipeline
 from chanback.pipeline import run_daily_pipeline, run_pipeline
@@ -120,6 +126,10 @@ def run_backtrader_bollinger_factors_cmd(
     cache_path: Path | None = typer.Option(None, "--cache", "--cache-path"),
     out: Path = typer.Option(Path("outputs/tsla_backtrader_bollinger_factors")),
     config_path: Path = typer.Option(Path("configs/tsla_backtrader_bollinger.yml"), "--config"),
+    ledger_path: Path = typer.Option(
+        Path("outputs/research_ledger/backtrader_bollinger_factors.jsonl"),
+        "--ledger",
+    ),
 ) -> None:
     config = load_bollinger_config(config_path)
     data_config = config.data
@@ -134,12 +144,31 @@ def run_backtrader_bollinger_factors_cmd(
         )
     raw_bars, metadata = load_or_fetch_bars(input_path, cache_path, symbol, start, end, data_config)
     bars, data_quality = prepare_backtrader_bars(raw_bars, symbol, data_config)
-    payload = run_factor_research_pipeline(bars, config, metadata, data_quality)
+    manifest = build_experiment_manifest(bars, config)
+    registration = register_experiment(ledger_path, manifest)
+    try:
+        payload = run_governed_factor_research_pipeline(
+            bars, config, metadata, data_quality, manifest
+        )
+        completion = complete_experiment(
+            ledger_path, manifest, payload["best_factor_profile"]
+        )
+    except Exception as exc:
+        fail_experiment(ledger_path, manifest, type(exc).__name__)
+        raise
+    payload["ledger_event"] = {
+        "ledger_path": str(ledger_path),
+        "registration": registration,
+        "completion": completion,
+    }
     write_factor_outputs(payload, out)
     profile = payload["best_factor_profile"]
     typer.echo(
-        f"wrote {out} selected={profile.get('selected_profile', '')} "
-        f"rank_winner={profile.get('rank_winner', '')} promoted={profile.get('promoted', False)}"
+        f"wrote {out} experiment={manifest['experiment_id']} "
+        f"registration={registration['registration_type']} "
+        f"selected={profile.get('selected_profile', '')} "
+        f"rank_winner={profile.get('rank_winner', '')} "
+        f"promoted={profile.get('promoted', False)}"
     )
 
 
