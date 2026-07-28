@@ -100,6 +100,26 @@ flowchart LR
 
 CLI 的 `--ledger` 指向追加式 JSONL 账本。第一次登记消耗并锁定预算；相同实验重跑记为 replication；同一开发数据下修改候选、配置或协议会失败。账本完成事件不保存 test/forward 收益，未来 LLM 可读取该脱敏控制面而不能接触留出集。决策见 `docs/adr/0003-factor-research-governance.md`。
 
+### 阶段四：LLM 假设发现与自我反思
+
+`hypothesis_discovery.py` 是独立的提案控制面，只依赖阶段三账本读取函数，不导入行情、策略、优化器或 Backtrader runner。它把阶段三事件压缩成脱敏上下文，并注册六类只能使用滞后 OHLC 的因子原语。
+
+```mermaid
+flowchart LR
+  A["Redacted stage-three ledger"] --> B["Sanitized context fingerprint"]
+  B --> C["LLM proposal pass"]
+  C --> D["Deterministic card validation"]
+  D --> E["LLM reflection pass"]
+  E --> F["Deterministic review validation"]
+  F --> G["Append-only hypothesis ledger"]
+  G --> H["Pending human review"]
+  H -. "Not authorized" .-> I["Backtest execution"]
+```
+
+proposal pass 必须输出五张使用不同原语的结构化卡片；reflection pass 必须逐卡保留、修订或拒绝，最终留下两到四张。卡片不能包含数值、公式、阈值或冻结布林参数名。修订不能更换 card ID 和 primitive ID。
+
+同一上下文只允许一个发现批次。完全相同的重跑记为 replication；换一组回答会被视为 response shopping 并拒绝。批次构建和账本登记都会重新计算上下文、协议、提案、反思及 batch ID 指纹，并强制权限位保持未授权。阶段四输出只供人工审批，不运行策略、不消耗新的统计搜索预算，也不生成超额收益结论。决策见 `docs/adr/0004-llm-hypothesis-discovery.md`。
+
 ### 数据与执行约束
 
 - 数据来源限定为 Alpaca Markets 或已缓存的 Alpaca CSV/Parquet；不引入 yfinance、akshare、tushare 等其他数据源。
