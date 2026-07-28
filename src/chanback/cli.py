@@ -15,6 +15,15 @@ from chanback.backtrader_bollinger.governance import (
     fail_experiment,
     register_experiment,
 )
+from chanback.backtrader_bollinger.hypothesis_discovery import (
+    build_discovery_context,
+    build_hypothesis_batch,
+    load_json_object,
+    register_hypothesis_batch,
+    write_batch_outputs,
+    write_preparation_outputs,
+    write_reflection_outputs,
+)
 from chanback.backtrader_bollinger.report import write_factor_outputs, write_research_outputs
 from chanback.backtrader_bollinger.runner import run_research_pipeline
 from chanback.pipeline import run_daily_pipeline, run_pipeline
@@ -169,6 +178,81 @@ def run_backtrader_bollinger_factors_cmd(
         f"selected={profile.get('selected_profile', '')} "
         f"rank_winner={profile.get('rank_winner', '')} "
         f"promoted={profile.get('promoted', False)}"
+    )
+
+
+@app.command("prepare-backtrader-factor-discovery")
+def prepare_backtrader_factor_discovery_cmd(
+    stage3_ledger: Path = typer.Option(
+        Path("outputs/research_ledger/backtrader_bollinger_factors.jsonl"),
+        "--stage3-ledger",
+    ),
+    out: Path = typer.Option(
+        Path("outputs/tsla_factor_hypothesis_discovery/preparation")
+    ),
+) -> None:
+    context = build_discovery_context(stage3_ledger)
+    write_preparation_outputs(context, out)
+    typer.echo(
+        f"wrote {out} context={context['context_fingerprint']} "
+        "backtest_authorized=False"
+    )
+
+
+@app.command("prepare-backtrader-factor-reflection")
+def prepare_backtrader_factor_reflection_cmd(
+    proposal_path: Path = typer.Option(..., "--proposal"),
+    stage3_ledger: Path = typer.Option(
+        Path("outputs/research_ledger/backtrader_bollinger_factors.jsonl"),
+        "--stage3-ledger",
+    ),
+    out: Path = typer.Option(
+        Path("outputs/tsla_factor_hypothesis_discovery/reflection")
+    ),
+) -> None:
+    context = build_discovery_context(stage3_ledger)
+    proposal = load_json_object(proposal_path)
+    write_reflection_outputs(context, proposal, out)
+    typer.echo(
+        f"wrote {out} context={context['context_fingerprint']} "
+        "backtest_authorized=False"
+    )
+
+
+@app.command("register-backtrader-factor-discovery")
+def register_backtrader_factor_discovery_cmd(
+    proposal_path: Path = typer.Option(..., "--proposal"),
+    reflection_path: Path = typer.Option(..., "--reflection"),
+    stage3_ledger: Path = typer.Option(
+        Path("outputs/research_ledger/backtrader_bollinger_factors.jsonl"),
+        "--stage3-ledger",
+    ),
+    ledger_path: Path = typer.Option(
+        Path("outputs/research_ledger/backtrader_factor_hypotheses.jsonl"),
+        "--ledger",
+    ),
+    out: Path = typer.Option(
+        Path("outputs/tsla_factor_hypothesis_discovery/registered")
+    ),
+) -> None:
+    context = build_discovery_context(stage3_ledger)
+    proposal = load_json_object(proposal_path)
+    reflection = load_json_object(reflection_path)
+    batch = build_hypothesis_batch(context, proposal, reflection)
+    registration = register_hypothesis_batch(ledger_path, batch)
+    write_batch_outputs(
+        context,
+        proposal,
+        reflection,
+        batch,
+        registration,
+        out,
+    )
+    typer.echo(
+        f"wrote {out} batch={batch['batch_id']} "
+        f"registration={registration['registration_type']} "
+        f"final_cards={len(batch['final_cards'])} "
+        "backtest_authorized=False"
     )
 
 

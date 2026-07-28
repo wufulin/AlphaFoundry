@@ -109,3 +109,34 @@ consume a second search budget; candidate, configuration, or protocol drift is
 rejected. Holdout metrics are deliberately omitted from ledger events. The
 decision is documented
 in `docs/adr/0003-factor-research-governance.md`.
+
+## LLM Hypothesis Discovery
+
+Stage four uses an LLM for structured proposal and reflection only. It reads the
+redacted stage-three ledger, never market data or holdout metrics, and accepts
+only registered non-Bollinger factor primitives. The deterministic validator
+rejects numeric parameters, formulas, incomplete reviews, response shopping, and
+any attempt to authorize a backtest.
+
+```sh
+chanback prepare-backtrader-factor-discovery \
+  --stage3-ledger outputs/research_ledger/backtrader_bollinger_factors.jsonl \
+  --out outputs/tsla_factor_hypothesis_discovery/preparation
+
+chanback prepare-backtrader-factor-reflection \
+  --stage3-ledger outputs/research_ledger/backtrader_bollinger_factors.jsonl \
+  --proposal proposal.json \
+  --out outputs/tsla_factor_hypothesis_discovery/reflection
+
+chanback register-backtrader-factor-discovery \
+  --stage3-ledger outputs/research_ledger/backtrader_bollinger_factors.jsonl \
+  --proposal proposal.json \
+  --reflection reflection.json \
+  --ledger outputs/research_ledger/backtrader_factor_hypotheses.jsonl \
+  --out outputs/tsla_factor_hypothesis_discovery/registered
+```
+
+Registered batches remain `pending_human_review` with
+`backtest_authorized=false`, `statistical_budget_consumed=false`, and
+`holdout_accessed=false`. See
+`docs/adr/0004-llm-hypothesis-discovery.md`.
