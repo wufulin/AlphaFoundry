@@ -1,0 +1,417 @@
+{
+  "approval_status": "pending_human_review",
+  "backtest_authorized": false,
+  "batch_id": "5704a63b9986105e9c302274",
+  "context_fingerprint": "2e7cca2a2e72d93915f36db7ba1b2296286f977ba8893083b5b68ca3e550f8c9",
+  "context_snapshot": {
+    "context_fingerprint": "2e7cca2a2e72d93915f36db7ba1b2296286f977ba8893083b5b68ca3e550f8c9",
+    "data_permissions": {
+      "development_summary": "read_only",
+      "historical_holdouts": "blocked",
+      "market_data": "not_provided",
+      "strategy_execution": "blocked"
+    },
+    "discovery_family_id": "tsla_factor_hypothesis_discovery_v1",
+    "discovery_protocol_version": "stage4-v2",
+    "primitive_library": [
+      {
+        "allowed_horizons": [
+          "medium",
+          "long",
+          "multi_horizon"
+        ],
+        "allowed_roles": [
+          "regime_filter",
+          "position_sizing"
+        ],
+        "data_columns": [
+          "close"
+        ],
+        "description": "Lagged close-to-close volatility state.",
+        "falsification": "Reject when development robustness does not improve relative to control.",
+        "falsification_code": "reject_without_robustness_gain",
+        "mechanism": "Lagged volatility state separates clustered risk from calmer signal environments.",
+        "mechanism_code": "scale_exposure_by_lagged_volatility_state",
+        "primitive_id": "realized_volatility_regime",
+        "thesis": "Breakout quality changes across persistent lagged volatility states.",
+        "thesis_code": "volatility_state_changes_breakout_quality",
+        "title": "Lagged volatility exposure state"
+      },
+      {
+        "allowed_horizons": [
+          "short",
+          "medium"
+        ],
+        "allowed_roles": [
+          "entry_confirmation",
+          "regime_filter"
+        ],
+        "data_columns": [
+          "high",
+          "low",
+          "close"
+        ],
+        "description": "Lagged true-range expansion relative to its own history.",
+        "falsification": "Reject when development evidence does not reduce false breakouts.",
+        "falsification_code": "reject_without_false_breakout_reduction",
+        "mechanism": "Range expansion separates broad price discovery from isolated close noise.",
+        "mechanism_code": "separate_price_discovery_from_close_noise",
+        "primitive_id": "true_range_expansion",
+        "thesis": "Breakout persistence changes when lagged traded range is expanding.",
+        "thesis_code": "range_expansion_changes_breakout_persistence",
+        "title": "Lagged range expansion confirmation"
+      },
+      {
+        "allowed_horizons": [
+          "medium",
+          "long",
+          "multi_horizon"
+        ],
+        "allowed_roles": [
+          "entry_confirmation",
+          "regime_filter"
+        ],
+        "data_columns": [
+          "close"
+        ],
+        "description": "Agreement of lagged returns across registered horizons.",
+        "falsification": "Reject when development robustness does not improve for aligned signals.",
+        "falsification_code": "reject_without_directional_robustness_gain",
+        "mechanism": "Agreement across lagged horizons separates repricing from short displacement.",
+        "mechanism_code": "separate_repricing_from_short_displacement",
+        "primitive_id": "momentum_persistence",
+        "thesis": "Breakouts aligned with persistent lagged momentum carry more directional information.",
+        "thesis_code": "persistent_momentum_changes_directional_information",
+        "title": "Persistent directional momentum state"
+      },
+      {
+        "allowed_horizons": [
+          "medium",
+          "long"
+        ],
+        "allowed_roles": [
+          "entry_confirmation",
+          "regime_filter"
+        ],
+        "data_columns": [
+          "high",
+          "low",
+          "close"
+        ],
+        "description": "Lagged directional trend-strength state from OHLC data.",
+        "falsification": "Reject when development outcomes do not become more stable.",
+        "falsification_code": "reject_without_stability_gain",
+        "mechanism": "Trend strength separates coherent movement from weak directional noise.",
+        "mechanism_code": "filter_weak_directional_movement",
+        "primitive_id": "trend_strength_state",
+        "thesis": "Breakout continuation changes with coherent lagged directional movement.",
+        "thesis_code": "trend_strength_changes_breakout_continuation",
+        "title": "Directional trend strength state"
+      },
+      {
+        "allowed_horizons": [
+          "short",
+          "medium"
+        ],
+        "allowed_roles": [
+          "entry_confirmation",
+          "regime_filter"
+        ],
+        "data_columns": [
+          "open",
+          "close"
+        ],
+        "description": "Lagged overnight gap direction and magnitude state.",
+        "falsification": "Reject when development follow through does not improve.",
+        "falsification_code": "reject_without_follow_through_gain",
+        "mechanism": "Gap state separates overnight repricing from regular session flow.",
+        "mechanism_code": "separate_overnight_repricing_from_session_flow",
+        "primitive_id": "overnight_gap_state",
+        "thesis": "Breakout follow through changes across persistent lagged gap states.",
+        "thesis_code": "gap_state_changes_breakout_follow_through",
+        "title": "Lagged overnight gap state"
+      },
+      {
+        "allowed_horizons": [
+          "medium",
+          "long"
+        ],
+        "allowed_roles": [
+          "regime_filter",
+          "position_sizing"
+        ],
+        "data_columns": [
+          "close"
+        ],
+        "description": "Lagged drawdown state relative to a rolling price peak.",
+        "falsification": "Reject when development evidence shows no robust regime difference.",
+        "falsification_code": "reject_without_regime_difference",
+        "mechanism": "Drawdown state separates recovery regimes from trend continuation.",
+        "mechanism_code": "separate_recovery_from_trend_continuation",
+        "primitive_id": "drawdown_state",
+        "thesis": "Long breakout behavior changes across lagged drawdown states.",
+        "thesis_code": "drawdown_state_changes_long_breakout_behavior",
+        "title": "Lagged drawdown regime filter"
+      }
+    ],
+    "research_constraints": {
+      "backtest_authorized": false,
+      "free_form_implementation_allowed": false,
+      "frozen_stage_one_parameters": true,
+      "human_approval_required": true,
+      "numeric_parameters_allowed": false,
+      "previous_factor_family_exhausted": true,
+      "proposal_card_count": 5,
+      "registered_codes_only": true,
+      "statistical_budget_consumed": false
+    },
+    "schema_version": 1,
+    "source_research": {
+      "candidate_set_fingerprint": "04969f99f59bc1b6fce2fee9a23b9c06515ca23827cd26db9e184257b6ab823b",
+      "config_fingerprint": "95332bcea3f72d296cd821be379e0e1ed5b45fe7eae731ac51129190cf92a2a4",
+      "development_data_fingerprint": "2482eded4a8046ae2805d926a8091c0fa93f05abc9d1f522ca57424f0a52dd3b",
+      "development_only_outcome": {
+        "promoted": false,
+        "rank_winner": "volume_zscore_05",
+        "selected_profile": "baseline",
+        "winner_holm_adjusted_p_value": 1.0,
+        "winner_reject_incremental_null": false
+      },
+      "experiment_id": "f33a53ffc19c30e96451b393",
+      "family_id": "tsla_bollinger_structural_factors_v1",
+      "prior_candidate_profiles": [
+        "baseline",
+        "directional_trend_gate",
+        "long_only",
+        "short_trend_gate",
+        "volume_off",
+        "volume_zscore_0",
+        "volume_zscore_05"
+      ],
+      "prior_hypothesis_ids": [
+        "direction_long_only",
+        "direction_short_trend",
+        "trend_directional",
+        "volume_filter_removal",
+        "volume_surprise"
+      ],
+      "protocol_fingerprint": "f213bfb3437e0152803447b91a8241a4addd62cf8d17ae01f680c118993a5033",
+      "protocol_version": "stage3-v1",
+      "source_event_fingerprint": "7ed57fb129fce82cf6c18f06b18b8bc7cca15644a376c5cf41a6ced06e348630"
+    }
+  },
+  "family_id": "tsla_factor_hypothesis_discovery_v1",
+  "final_cards": [
+    {
+      "card_id": "hyp_volatility_state",
+      "data_columns": [
+        "close"
+      ],
+      "direction_scope": "both",
+      "falsification": "Reject when development robustness does not improve relative to control.",
+      "falsification_code": "reject_without_robustness_gain",
+      "horizon_bucket": "medium",
+      "mechanism": "Lagged volatility state separates clustered risk from calmer signal environments.",
+      "mechanism_code": "scale_exposure_by_lagged_volatility_state",
+      "primitive_id": "realized_volatility_regime",
+      "role": "position_sizing",
+      "thesis": "Breakout quality changes across persistent lagged volatility states.",
+      "thesis_code": "volatility_state_changes_breakout_quality",
+      "title": "Lagged volatility exposure state"
+    },
+    {
+      "card_id": "hyp_momentum_persistence",
+      "data_columns": [
+        "close"
+      ],
+      "direction_scope": "both",
+      "falsification": "Reject when development robustness does not improve for aligned signals.",
+      "falsification_code": "reject_without_directional_robustness_gain",
+      "horizon_bucket": "multi_horizon",
+      "mechanism": "Agreement across lagged horizons separates repricing from short displacement.",
+      "mechanism_code": "separate_repricing_from_short_displacement",
+      "primitive_id": "momentum_persistence",
+      "role": "entry_confirmation",
+      "thesis": "Breakouts aligned with persistent lagged momentum carry more directional information.",
+      "thesis_code": "persistent_momentum_changes_directional_information",
+      "title": "Persistent directional momentum state"
+    },
+    {
+      "card_id": "hyp_drawdown_state",
+      "data_columns": [
+        "close"
+      ],
+      "direction_scope": "long",
+      "falsification": "Reject when development evidence shows no robust regime difference.",
+      "falsification_code": "reject_without_regime_difference",
+      "horizon_bucket": "long",
+      "mechanism": "Drawdown state separates recovery regimes from trend continuation.",
+      "mechanism_code": "separate_recovery_from_trend_continuation",
+      "primitive_id": "drawdown_state",
+      "role": "regime_filter",
+      "thesis": "Long breakout behavior changes across lagged drawdown states.",
+      "thesis_code": "drawdown_state_changes_long_breakout_behavior",
+      "title": "Lagged drawdown regime filter"
+    }
+  ],
+  "holdout_accessed": false,
+  "llm_used": true,
+  "portfolio_assessment": [
+    "primitive_diversity",
+    "role_diversity",
+    "lagged_data_only",
+    "exhausted_family_avoided",
+    "implementation_overlap_reduced"
+  ],
+  "proposal_cards": [
+    {
+      "card_id": "hyp_volatility_state",
+      "data_columns": [
+        "close"
+      ],
+      "direction_scope": "both",
+      "falsification": "Reject when development robustness does not improve relative to control.",
+      "falsification_code": "reject_without_robustness_gain",
+      "horizon_bucket": "medium",
+      "mechanism": "Lagged volatility state separates clustered risk from calmer signal environments.",
+      "mechanism_code": "scale_exposure_by_lagged_volatility_state",
+      "primitive_id": "realized_volatility_regime",
+      "role": "position_sizing",
+      "thesis": "Breakout quality changes across persistent lagged volatility states.",
+      "thesis_code": "volatility_state_changes_breakout_quality",
+      "title": "Lagged volatility exposure state"
+    },
+    {
+      "card_id": "hyp_range_expansion",
+      "data_columns": [
+        "high",
+        "low",
+        "close"
+      ],
+      "direction_scope": "both",
+      "falsification": "Reject when development evidence does not reduce false breakouts.",
+      "falsification_code": "reject_without_false_breakout_reduction",
+      "horizon_bucket": "short",
+      "mechanism": "Range expansion separates broad price discovery from isolated close noise.",
+      "mechanism_code": "separate_price_discovery_from_close_noise",
+      "primitive_id": "true_range_expansion",
+      "role": "entry_confirmation",
+      "thesis": "Breakout persistence changes when lagged traded range is expanding.",
+      "thesis_code": "range_expansion_changes_breakout_persistence",
+      "title": "Lagged range expansion confirmation"
+    },
+    {
+      "card_id": "hyp_momentum_persistence",
+      "data_columns": [
+        "close"
+      ],
+      "direction_scope": "both",
+      "falsification": "Reject when development robustness does not improve for aligned signals.",
+      "falsification_code": "reject_without_directional_robustness_gain",
+      "horizon_bucket": "multi_horizon",
+      "mechanism": "Agreement across lagged horizons separates repricing from short displacement.",
+      "mechanism_code": "separate_repricing_from_short_displacement",
+      "primitive_id": "momentum_persistence",
+      "role": "entry_confirmation",
+      "thesis": "Breakouts aligned with persistent lagged momentum carry more directional information.",
+      "thesis_code": "persistent_momentum_changes_directional_information",
+      "title": "Persistent directional momentum state"
+    },
+    {
+      "card_id": "hyp_trend_strength",
+      "data_columns": [
+        "high",
+        "low",
+        "close"
+      ],
+      "direction_scope": "both",
+      "falsification": "Reject when development outcomes do not become more stable.",
+      "falsification_code": "reject_without_stability_gain",
+      "horizon_bucket": "medium",
+      "mechanism": "Trend strength separates coherent movement from weak directional noise.",
+      "mechanism_code": "filter_weak_directional_movement",
+      "primitive_id": "trend_strength_state",
+      "role": "entry_confirmation",
+      "thesis": "Breakout continuation changes with coherent lagged directional movement.",
+      "thesis_code": "trend_strength_changes_breakout_continuation",
+      "title": "Directional trend strength state"
+    },
+    {
+      "card_id": "hyp_drawdown_state",
+      "data_columns": [
+        "close"
+      ],
+      "direction_scope": "long",
+      "falsification": "Reject when development evidence shows no robust regime difference.",
+      "falsification_code": "reject_without_regime_difference",
+      "horizon_bucket": "long",
+      "mechanism": "Drawdown state separates recovery regimes from trend continuation.",
+      "mechanism_code": "separate_recovery_from_trend_continuation",
+      "primitive_id": "drawdown_state",
+      "role": "regime_filter",
+      "thesis": "Long breakout behavior changes across lagged drawdown states.",
+      "thesis_code": "drawdown_state_changes_long_breakout_behavior",
+      "title": "Lagged drawdown regime filter"
+    }
+  ],
+  "proposal_fingerprint": "81bf43fef4afae41746330dd6061bb6cd70299f77347068a50b62fcb1f176b3e",
+  "proposal_llm": {
+    "model_id": "gpt-5.6",
+    "provider": "openai-codex",
+    "run_id": "alphafoundry-stage4-v2-proposal"
+  },
+  "protocol_fingerprint": "eb484f8cbd00bb2f8769c1d4591e5c9df3404ec38cca1a73fe58a76f62ed9ab6",
+  "protocol_version": "stage4-v2",
+  "reflection_fingerprint": "b7c3bdc8c9a86605ac78616080ffc2acac375ae0255254961b3cbd28cf7dc4d9",
+  "reflection_llm": {
+    "model_id": "gpt-5.6",
+    "provider": "openai-codex",
+    "run_id": "alphafoundry-stage4-v2-reflection"
+  },
+  "reflection_reviews": [
+    {
+      "card_id": "hyp_volatility_state",
+      "decision": "retain",
+      "issues": [
+        "none"
+      ]
+    },
+    {
+      "card_id": "hyp_range_expansion",
+      "decision": "reject",
+      "issues": [
+        "scope_overlap",
+        "weak_mechanism"
+      ]
+    },
+    {
+      "card_id": "hyp_momentum_persistence",
+      "decision": "retain",
+      "issues": [
+        "none"
+      ]
+    },
+    {
+      "card_id": "hyp_trend_strength",
+      "decision": "reject",
+      "issues": [
+        "duplicate",
+        "scope_overlap"
+      ]
+    },
+    {
+      "card_id": "hyp_drawdown_state",
+      "decision": "retain",
+      "issues": [
+        "none"
+      ]
+    }
+  ],
+  "rejected_card_ids": [
+    "hyp_range_expansion",
+    "hyp_trend_strength"
+  ],
+  "schema_version": 1,
+  "source_experiment_id": "f33a53ffc19c30e96451b393",
+  "statistical_budget_consumed": false
+}

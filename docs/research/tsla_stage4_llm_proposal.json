@@ -1,0 +1,60 @@
+{
+  "cards": [
+    {
+      "card_id": "hyp_volatility_state",
+      "direction_scope": "both",
+      "falsification_code": "reject_without_robustness_gain",
+      "horizon_bucket": "medium",
+      "mechanism_code": "scale_exposure_by_lagged_volatility_state",
+      "primitive_id": "realized_volatility_regime",
+      "role": "position_sizing",
+      "thesis_code": "volatility_state_changes_breakout_quality"
+    },
+    {
+      "card_id": "hyp_range_expansion",
+      "direction_scope": "both",
+      "falsification_code": "reject_without_false_breakout_reduction",
+      "horizon_bucket": "short",
+      "mechanism_code": "separate_price_discovery_from_close_noise",
+      "primitive_id": "true_range_expansion",
+      "role": "entry_confirmation",
+      "thesis_code": "range_expansion_changes_breakout_persistence"
+    },
+    {
+      "card_id": "hyp_momentum_persistence",
+      "direction_scope": "both",
+      "falsification_code": "reject_without_directional_robustness_gain",
+      "horizon_bucket": "multi_horizon",
+      "mechanism_code": "separate_repricing_from_short_displacement",
+      "primitive_id": "momentum_persistence",
+      "role": "entry_confirmation",
+      "thesis_code": "persistent_momentum_changes_directional_information"
+    },
+    {
+      "card_id": "hyp_trend_strength",
+      "direction_scope": "both",
+      "falsification_code": "reject_without_stability_gain",
+      "horizon_bucket": "medium",
+      "mechanism_code": "filter_weak_directional_movement",
+      "primitive_id": "trend_strength_state",
+      "role": "entry_confirmation",
+      "thesis_code": "trend_strength_changes_breakout_continuation"
+    },
+    {
+      "card_id": "hyp_drawdown_state",
+      "direction_scope": "long",
+      "falsification_code": "reject_without_regime_difference",
+      "horizon_bucket": "long",
+      "mechanism_code": "separate_recovery_from_trend_continuation",
+      "primitive_id": "drawdown_state",
+      "role": "regime_filter",
+      "thesis_code": "drawdown_state_changes_long_breakout_behavior"
+    }
+  ],
+  "llm": {
+    "model_id": "gpt-5.6",
+    "provider": "openai-codex",
+    "run_id": "alphafoundry-stage4-v2-proposal"
+  },
+  "schema_version": 1
+}

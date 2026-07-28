@@ -13,16 +13,16 @@
 
 ### 阶段边界
 
-阶段四只进行假设发现，不执行 Backtrader：
+阶段四使用 `stage4-v2`，只进行假设发现，不执行 Backtrader：
 
-- 输入只有阶段三追加式账本中的脱敏开发期结论。
+- 输入只有项目内固定阶段三追加式账本中的脱敏开发期结论；事件必须匹配精确 schema。
 - 不输入市场行情、test/forward 指标、交易明细或完整回测报告。
 - 不允许修改阶段一冻结的布林参数。
 - 不允许任意公式、数字参数或阈值。
 - 输出状态固定为 `pending_human_review`。
 - 输出固定记录 `backtest_authorized=false`、`statistical_budget_consumed=false` 和 `holdout_accessed=false`。
 
-这些权限位和上下文指纹会在批次构建及账本登记时重新校验，不能通过直接调用 Python API 绕过 CLI。
+这些权限位和上下文指纹会在批次构建及账本登记时重新校验。校验器会重读固定的正式阶段三账本，并要求批次上下文逐字一致；CLI 和公开 Python API 都不接受替代来源或替代发现账本路径。
 
 ### 注册因子原语
 
@@ -35,7 +35,7 @@ LLM 只能从代码注册的、可由滞后 OHLC 数据实现的原语中选择�
 - `overnight_gap_state`
 - `drawdown_state`
 
-原语定义允许的角色、方向范围、周期桶和所需数据列。LLM 只描述因果机制与可证伪条件；未来的数值实现由确定性代码另行注册。
+原语定义允许的角色、方向范围、周期桶、所需数据列，以及 thesis、mechanism、falsification 代码。LLM 只能选择这些注册代码；因果机制和可证伪条件的解释文本由代码拥有。未来的数值实现仍需由确定性代码另行注册。
 
 ### 两轮 Loop Engineering
 
@@ -43,7 +43,7 @@ LLM 只能从代码注册的、可由滞后 OHLC 数据实现的原语中选择�
 
 - 必须提交恰好五张假设卡。
 - 五张卡必须使用不同的注册原语。
-- 每张卡包含 thesis、mechanism 和 falsification。
+- 每张卡只能包含注册的 thesis、mechanism 和 falsification 代码。
 
 第二轮是 reflection pass：
 
@@ -52,11 +52,11 @@ LLM 只能从代码注册的、可由滞后 OHLC 数据实现的原语中选择�
 - 修订不能更换 card ID 或 primitive ID。
 - 最终保留两到四张卡，因此反思必须实际淘汰至少一张初始提案。
 
-两轮 JSON 都由确定性 schema 校验。叙事字段中的公式、数字、阈值和冻结参数名会被拒绝。
+两轮 JSON 都由确定性精确 schema 校验。响应不存在自由叙事字段，额外字段、未注册代码、公式、数字参数和阈值都无法进入批次。
 
 ### 防止生成结果择优
 
-阶段四使用独立的追加式假设账本。批次 ID 由以下内容确定：
+阶段四使用项目内唯一固定的追加式假设账本 `outputs/research_ledger/backtrader_factor_hypotheses.jsonl`。调用者不能通过 CLI 或公开 API 换一个空账本重新选择答案。批次 ID 由以下内容确定：
 
 - 完整阶段四协议指纹
 - 脱敏上下文指纹
@@ -69,15 +69,15 @@ LLM 只能从代码注册的、可由滞后 OHLC 数据实现的原语中选择�
 
 当前 Codex 会话按正式 prompt 完成了一轮 proposal 与 reflection：
 
-- Batch ID：`5283069fd2828115c4b6dd4d`
-- Context fingerprint：`7c5b8bcc9e336b7787b970145c0d88c2e612c6d607392efbd9f3406a39d738e3`
+- Batch ID：`5704a63b9986105e9c302274`
+- Context fingerprint：`2e7cca2a2e72d93915f36db7ba1b2296286f977ba8893083b5b68ca3e550f8c9`
 - 保留 `hyp_volatility_state`
 - 保留 `hyp_momentum_persistence`
 - 保留 `hyp_drawdown_state`
 - 拒绝 `hyp_range_expansion`，因为与现有突破和风险机制重叠
 - 拒绝 `hyp_trend_strength`，因为重复既有趋势门控并与动量提案重叠
 
-相同输入第二次登记被记为 replication，没有再次消耗发现批次预算。该结果只代表假设层面的语义筛选，尚未获得人工回测授权。
+相同输入第二次登记被记为 replication，没有再次消耗发现批次预算。可重放的原始提案、反思和最终批次分别保存在 `docs/research/tsla_stage4_llm_proposal.json`、`docs/research/tsla_stage4_llm_reflection.json` 和 `docs/research/tsla_stage4_llm_batch.json`。该结果只代表假设层面的语义筛选，尚未获得人工回测授权。
 
 ## 后果
 

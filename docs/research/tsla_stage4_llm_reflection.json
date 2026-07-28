@@ -1,0 +1,54 @@
+{
+  "llm": {
+    "model_id": "gpt-5.6",
+    "provider": "openai-codex",
+    "run_id": "alphafoundry-stage4-v2-reflection"
+  },
+  "portfolio_assessment": [
+    "primitive_diversity",
+    "role_diversity",
+    "lagged_data_only",
+    "exhausted_family_avoided",
+    "implementation_overlap_reduced"
+  ],
+  "reviews": [
+    {
+      "card_id": "hyp_volatility_state",
+      "decision": "retain",
+      "issues": [
+        "none"
+      ]
+    },
+    {
+      "card_id": "hyp_range_expansion",
+      "decision": "reject",
+      "issues": [
+        "scope_overlap",
+        "weak_mechanism"
+      ]
+    },
+    {
+      "card_id": "hyp_momentum_persistence",
+      "decision": "retain",
+      "issues": [
+        "none"
+      ]
+    },
+    {
+      "card_id": "hyp_trend_strength",
+      "decision": "reject",
+      "issues": [
+        "duplicate",
+        "scope_overlap"
+      ]
+    },
+    {
+      "card_id": "hyp_drawdown_state",
+      "decision": "retain",
+      "issues": [
+        "none"
+      ]
+    }
+  ],
+  "schema_version": 1
+}

@@ -102,7 +102,7 @@ CLI 的 `--ledger` 指向追加式 JSONL 账本。第一次登记消耗并锁定
 
 ### 阶段四：LLM 假设发现与自我反思
 
-`hypothesis_discovery.py` 是独立的提案控制面，只依赖阶段三账本读取函数，不导入行情、策略、优化器或 Backtrader runner。它把阶段三事件压缩成脱敏上下文，并注册六类只能使用滞后 OHLC 的因子原语。
+`hypothesis_discovery.py` 是独立的提案控制面，只依赖阶段三账本读取函数，不导入行情、策略、优化器或 Backtrader runner。`stage4-v2` 只读取项目内固定的阶段三账本，并对注册、完成事件执行精确 schema 校验；CLI 和公开 Python API 都不能替换来源或发现账本。模块把正式事件压缩成脱敏上下文，并注册六类只能使用滞后 OHLC 的因子原语。
 
 ```mermaid
 flowchart LR
@@ -116,9 +116,9 @@ flowchart LR
   H -. "Not authorized" .-> I["Backtest execution"]
 ```
 
-proposal pass 必须输出五张使用不同原语的结构化卡片；reflection pass 必须逐卡保留、修订或拒绝，最终留下两到四张。卡片不能包含数值、公式、阈值或冻结布林参数名。修订不能更换 card ID 和 primitive ID。
+proposal pass 必须输出五张使用不同原语的结构化卡片；reflection pass 必须逐卡保留、修订或拒绝，最终留下两到四张。LLM 只能提交注册的 primitive、role、direction、horizon、thesis、mechanism、falsification 和 issue 代码；解释文本由代码内原语库解析，响应 schema 没有自由叙事入口。修订不能更换 card ID 和 primitive ID。
 
-同一上下文只允许一个发现批次。完全相同的重跑记为 replication；换一组回答会被视为 response shopping 并拒绝。批次构建和账本登记都会重新计算上下文、协议、提案、反思及 batch ID 指纹，并强制权限位保持未授权。阶段四输出只供人工审批，不运行策略、不消耗新的统计搜索预算，也不生成超额收益结论。决策见 `docs/adr/0004-llm-hypothesis-discovery.md`。
+同一上下文只允许一个发现批次。完全相同的重跑记为 replication；换一组回答会被视为 response shopping 并拒绝。批次构建和账本登记都会重读固定阶段三账本，并重新计算上下文、协议、提案、反思及 batch ID 指纹；批次中的上下文必须与正式来源逐字一致。阶段四输出只供人工审批，不运行策略、不消耗新的统计搜索预算，也不生成超额收益结论。真实首轮提案、反思和批次保存在 `docs/research/tsla_stage4_llm_*.json`，决策见 `docs/adr/0004-llm-hypothesis-discovery.md`。
 
 ### 数据与执行约束
 
