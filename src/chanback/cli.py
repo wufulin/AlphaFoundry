@@ -183,16 +183,12 @@ def run_backtrader_bollinger_factors_cmd(
 
 @app.command("prepare-backtrader-factor-discovery")
 def prepare_backtrader_factor_discovery_cmd(
-    stage3_ledger: Path = typer.Option(
-        Path("outputs/research_ledger/backtrader_bollinger_factors.jsonl"),
-        "--stage3-ledger",
-    ),
     out: Path = typer.Option(
         Path("outputs/tsla_factor_hypothesis_discovery/preparation")
     ),
 ) -> None:
-    context = build_discovery_context(stage3_ledger)
-    write_preparation_outputs(context, out)
+    context = build_discovery_context()
+    write_preparation_outputs(out)
     typer.echo(
         f"wrote {out} context={context['context_fingerprint']} "
         "backtest_authorized=False"
@@ -202,17 +198,13 @@ def prepare_backtrader_factor_discovery_cmd(
 @app.command("prepare-backtrader-factor-reflection")
 def prepare_backtrader_factor_reflection_cmd(
     proposal_path: Path = typer.Option(..., "--proposal"),
-    stage3_ledger: Path = typer.Option(
-        Path("outputs/research_ledger/backtrader_bollinger_factors.jsonl"),
-        "--stage3-ledger",
-    ),
     out: Path = typer.Option(
         Path("outputs/tsla_factor_hypothesis_discovery/reflection")
     ),
 ) -> None:
-    context = build_discovery_context(stage3_ledger)
+    context = build_discovery_context()
     proposal = load_json_object(proposal_path)
-    write_reflection_outputs(context, proposal, out)
+    write_reflection_outputs(proposal, out)
     typer.echo(
         f"wrote {out} context={context['context_fingerprint']} "
         "backtest_authorized=False"
@@ -223,25 +215,15 @@ def prepare_backtrader_factor_reflection_cmd(
 def register_backtrader_factor_discovery_cmd(
     proposal_path: Path = typer.Option(..., "--proposal"),
     reflection_path: Path = typer.Option(..., "--reflection"),
-    stage3_ledger: Path = typer.Option(
-        Path("outputs/research_ledger/backtrader_bollinger_factors.jsonl"),
-        "--stage3-ledger",
-    ),
-    ledger_path: Path = typer.Option(
-        Path("outputs/research_ledger/backtrader_factor_hypotheses.jsonl"),
-        "--ledger",
-    ),
     out: Path = typer.Option(
         Path("outputs/tsla_factor_hypothesis_discovery/registered")
     ),
 ) -> None:
-    context = build_discovery_context(stage3_ledger)
     proposal = load_json_object(proposal_path)
     reflection = load_json_object(reflection_path)
-    batch = build_hypothesis_batch(context, proposal, reflection)
-    registration = register_hypothesis_batch(ledger_path, batch)
+    batch = build_hypothesis_batch(proposal, reflection)
+    registration = register_hypothesis_batch(batch)
     write_batch_outputs(
-        context,
         proposal,
         reflection,
         batch,

@@ -112,31 +112,35 @@ in `docs/adr/0003-factor-research-governance.md`.
 
 ## LLM Hypothesis Discovery
 
-Stage four uses an LLM for structured proposal and reflection only. It reads the
-redacted stage-three ledger, never market data or holdout metrics, and accepts
-only registered non-Bollinger factor primitives. The deterministic validator
-rejects numeric parameters, formulas, incomplete reviews, response shopping, and
-any attempt to authorize a backtest.
+Stage four uses an LLM for structured proposal and reflection only. Protocol
+`stage4-v2` reads the canonical redacted stage-three ledger, never market data
+or holdout metrics, and accepts only registered non-Bollinger concept codes.
+LLM responses contain no implementation narrative, formula, threshold, or
+numeric parameter. The deterministic validator resolves code-owned descriptions,
+reopens the canonical source ledger, blocks response shopping, and never
+authorizes a backtest.
 
 ```sh
 chanback prepare-backtrader-factor-discovery \
-  --stage3-ledger outputs/research_ledger/backtrader_bollinger_factors.jsonl \
   --out outputs/tsla_factor_hypothesis_discovery/preparation
 
 chanback prepare-backtrader-factor-reflection \
-  --stage3-ledger outputs/research_ledger/backtrader_bollinger_factors.jsonl \
-  --proposal proposal.json \
+  --proposal docs/research/tsla_stage4_llm_proposal.json \
   --out outputs/tsla_factor_hypothesis_discovery/reflection
 
 chanback register-backtrader-factor-discovery \
-  --stage3-ledger outputs/research_ledger/backtrader_bollinger_factors.jsonl \
-  --proposal proposal.json \
-  --reflection reflection.json \
-  --ledger outputs/research_ledger/backtrader_factor_hypotheses.jsonl \
+  --proposal docs/research/tsla_stage4_llm_proposal.json \
+  --reflection docs/research/tsla_stage4_llm_reflection.json \
   --out outputs/tsla_factor_hypothesis_discovery/registered
 ```
 
-Registered batches remain `pending_human_review` with
-`backtest_authorized=false`, `statistical_budget_consumed=false`, and
-`holdout_accessed=false`. See
+The source and discovery ledgers are fixed to
+`outputs/research_ledger/backtrader_bollinger_factors.jsonl` and
+`outputs/research_ledger/backtrader_factor_hypotheses.jsonl`; neither CLI nor
+public Python APIs accept alternate paths. Registered batches remain
+`pending_human_review` with `backtest_authorized=false`,
+`statistical_budget_consumed=false`, and `holdout_accessed=false`. The first
+auditable run is tracked in `docs/research/tsla_stage4_llm_proposal.json`,
+`docs/research/tsla_stage4_llm_reflection.json`, and
+`docs/research/tsla_stage4_llm_batch.json`. See
 `docs/adr/0004-llm-hypothesis-discovery.md`.

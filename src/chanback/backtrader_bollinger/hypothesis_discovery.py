@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 from datetime import UTC, datetime
@@ -12,10 +13,24 @@ from typing import Any, Callable
 
 from chanback.backtrader_bollinger.governance import read_experiment_ledger
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_STAGE3_RESEARCH_LEDGER = (
+    _PROJECT_ROOT
+    / "outputs"
+    / "research_ledger"
+    / "backtrader_bollinger_factors.jsonl"
+)
+_HYPOTHESIS_DISCOVERY_LEDGER = (
+    _PROJECT_ROOT
+    / "outputs"
+    / "research_ledger"
+    / "backtrader_factor_hypotheses.jsonl"
+)
+
 DISCOVERY_PROTOCOL = MappingProxyType(
     {
         "schema_version": 1,
-        "protocol_version": "stage4-v1",
+        "protocol_version": "stage4-v2",
         "family_id": "tsla_factor_hypothesis_discovery_v1",
         "proposal_card_count": 5,
         "minimum_final_cards": 2,
@@ -24,68 +39,146 @@ DISCOVERY_PROTOCOL = MappingProxyType(
         "backtest_authorized": False,
         "statistical_budget_consumed": False,
         "human_approval_required": True,
+        "implementation_language": "registered_codes_only",
     }
 )
 
 PRIMITIVE_LIBRARY = (
     {
         "primitive_id": "realized_volatility_regime",
+        "title": "Lagged volatility exposure state",
         "description": "Lagged close-to-close volatility state.",
         "data_columns": ["close"],
         "allowed_roles": ["regime_filter", "position_sizing"],
         "allowed_horizons": ["medium", "long", "multi_horizon"],
+        "thesis_code": "volatility_state_changes_breakout_quality",
+        "thesis": (
+            "Breakout quality changes across persistent lagged volatility states."
+        ),
+        "mechanism_code": "scale_exposure_by_lagged_volatility_state",
+        "mechanism": (
+            "Lagged volatility state separates clustered risk from calmer signal "
+            "environments."
+        ),
+        "falsification_code": "reject_without_robustness_gain",
+        "falsification": (
+            "Reject when development robustness does not improve relative to control."
+        ),
     },
     {
         "primitive_id": "true_range_expansion",
+        "title": "Lagged range expansion confirmation",
         "description": "Lagged true-range expansion relative to its own history.",
         "data_columns": ["high", "low", "close"],
         "allowed_roles": ["entry_confirmation", "regime_filter"],
         "allowed_horizons": ["short", "medium"],
+        "thesis_code": "range_expansion_changes_breakout_persistence",
+        "thesis": (
+            "Breakout persistence changes when lagged traded range is expanding."
+        ),
+        "mechanism_code": "separate_price_discovery_from_close_noise",
+        "mechanism": (
+            "Range expansion separates broad price discovery from isolated close noise."
+        ),
+        "falsification_code": "reject_without_false_breakout_reduction",
+        "falsification": (
+            "Reject when development evidence does not reduce false breakouts."
+        ),
     },
     {
         "primitive_id": "momentum_persistence",
+        "title": "Persistent directional momentum state",
         "description": "Agreement of lagged returns across registered horizons.",
         "data_columns": ["close"],
         "allowed_roles": ["entry_confirmation", "regime_filter"],
         "allowed_horizons": ["medium", "long", "multi_horizon"],
+        "thesis_code": "persistent_momentum_changes_directional_information",
+        "thesis": (
+            "Breakouts aligned with persistent lagged momentum carry more "
+            "directional information."
+        ),
+        "mechanism_code": "separate_repricing_from_short_displacement",
+        "mechanism": (
+            "Agreement across lagged horizons separates repricing from short "
+            "displacement."
+        ),
+        "falsification_code": "reject_without_directional_robustness_gain",
+        "falsification": (
+            "Reject when development robustness does not improve for aligned signals."
+        ),
     },
     {
         "primitive_id": "trend_strength_state",
+        "title": "Directional trend strength state",
         "description": "Lagged directional trend-strength state from OHLC data.",
         "data_columns": ["high", "low", "close"],
         "allowed_roles": ["entry_confirmation", "regime_filter"],
         "allowed_horizons": ["medium", "long"],
+        "thesis_code": "trend_strength_changes_breakout_continuation",
+        "thesis": (
+            "Breakout continuation changes with coherent lagged directional movement."
+        ),
+        "mechanism_code": "filter_weak_directional_movement",
+        "mechanism": (
+            "Trend strength separates coherent movement from weak directional noise."
+        ),
+        "falsification_code": "reject_without_stability_gain",
+        "falsification": (
+            "Reject when development outcomes do not become more stable."
+        ),
     },
     {
         "primitive_id": "overnight_gap_state",
+        "title": "Lagged overnight gap state",
         "description": "Lagged overnight gap direction and magnitude state.",
         "data_columns": ["open", "close"],
         "allowed_roles": ["entry_confirmation", "regime_filter"],
         "allowed_horizons": ["short", "medium"],
+        "thesis_code": "gap_state_changes_breakout_follow_through",
+        "thesis": (
+            "Breakout follow through changes across persistent lagged gap states."
+        ),
+        "mechanism_code": "separate_overnight_repricing_from_session_flow",
+        "mechanism": (
+            "Gap state separates overnight repricing from regular session flow."
+        ),
+        "falsification_code": "reject_without_follow_through_gain",
+        "falsification": (
+            "Reject when development follow through does not improve."
+        ),
     },
     {
         "primitive_id": "drawdown_state",
+        "title": "Lagged drawdown regime filter",
         "description": "Lagged drawdown state relative to a rolling price peak.",
         "data_columns": ["close"],
         "allowed_roles": ["regime_filter", "position_sizing"],
         "allowed_horizons": ["medium", "long"],
+        "thesis_code": "drawdown_state_changes_long_breakout_behavior",
+        "thesis": (
+            "Long breakout behavior changes across lagged drawdown states."
+        ),
+        "mechanism_code": "separate_recovery_from_trend_continuation",
+        "mechanism": (
+            "Drawdown state separates recovery regimes from trend continuation."
+        ),
+        "falsification_code": "reject_without_regime_difference",
+        "falsification": (
+            "Reject when development evidence shows no robust regime difference."
+        ),
     },
 )
 
-_PRIMITIVE_BY_ID = {
-    row["primitive_id"]: row
-    for row in PRIMITIVE_LIBRARY
-}
-_CARD_KEYS = {
+_PRIMITIVE_BY_ID = {row["primitive_id"]: row for row in PRIMITIVE_LIBRARY}
+_RAW_CARD_KEYS = {
     "card_id",
-    "title",
     "primitive_id",
     "role",
     "direction_scope",
     "horizon_bucket",
-    "thesis",
-    "mechanism",
-    "falsification",
+    "thesis_code",
+    "mechanism_code",
+    "falsification_code",
 }
 _DIRECTION_SCOPES = {"long", "short", "both"}
 _REFLECTION_DECISIONS = {"retain", "revise", "reject"}
@@ -99,15 +192,18 @@ _REFLECTION_ISSUES = {
     "weak_mechanism",
     "scope_overlap",
 }
-_FORBIDDEN_NARRATIVE = re.compile(
-    r"(?i)(bb_period|bb_devfactor|bandwidth_lookback|bandwidth_quantile|"
-    r"volume_sma_period|volume_multiplier|volume_zscore_threshold|%b|"
-    r"threshold|formula|阈值|公式|\b(?:zero|one|two|three|four|five|six|"
-    r"seven|eight|nine|ten|hundred)\b|[<>]=?|==|"
-    r"(?<![A-Za-z])\d+(?:\.\d+)?)"
-)
-_CARD_ID = re.compile(r"^hyp_[a-z][a-z0-9_]{2,48}$")
-_FORBIDDEN_LEDGER_KEYS = {
+_PORTFOLIO_ASSESSMENTS = {
+    "primitive_diversity",
+    "role_diversity",
+    "directional_diversity",
+    "lagged_data_only",
+    "exhausted_family_avoided",
+    "implementation_overlap_reduced",
+}
+_CARD_ID = re.compile(r"^hyp_[a-z][a-z_]{2,48}$")
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
+_SHA256 = re.compile(r"^[a-f0-9]{64}$")
+_FORBIDDEN_SOURCE_KEYS = {
     "test",
     "forward",
     "test_return",
@@ -123,92 +219,104 @@ _FORBIDDEN_LEDGER_KEYS = {
     "max_drawdown",
     "volatility_matched_excess_return",
 }
+_STAGE3_REGISTRATION_KEYS = {
+    "schema_version",
+    "event_type",
+    "event_sequence",
+    "registered_at",
+    "experiment_id",
+    "family_id",
+    "protocol_version",
+    "protocol_fingerprint",
+    "development_data_fingerprint",
+    "candidate_set_fingerprint",
+    "config_fingerprint",
+    "attempt",
+    "registration_type",
+    "budget_consumed",
+    "candidate_profiles",
+    "hypothesis_ids",
+}
+_STAGE3_COMPLETION_KEYS = {
+    "schema_version",
+    "event_type",
+    "event_sequence",
+    "completed_at",
+    "experiment_id",
+    "family_id",
+    "attempt",
+    "rank_winner",
+    "selected_profile",
+    "promoted",
+    "winner_holm_adjusted_p_value",
+    "winner_reject_incremental_null",
+    "holdout_accessed",
+    "holdout_metrics_redacted",
+    "llm_used",
+}
+_EXPECTED_STAGE3_PROFILES = {
+    "baseline",
+    "directional_trend_gate",
+    "long_only",
+    "short_trend_gate",
+    "volume_off",
+    "volume_zscore_0",
+    "volume_zscore_05",
+}
+_EXPECTED_STAGE3_HYPOTHESES = {
+    "direction_long_only",
+    "direction_short_trend",
+    "trend_directional",
+    "volume_filter_removal",
+    "volume_surprise",
+}
 
 
 def primitive_library_rows() -> list[dict[str, Any]]:
-    return [
-        {
-            **row,
-            "data_columns": list(row["data_columns"]),
-            "allowed_roles": list(row["allowed_roles"]),
-            "allowed_horizons": list(row["allowed_horizons"]),
-        }
-        for row in PRIMITIVE_LIBRARY
-    ]
+    return json.loads(json.dumps(PRIMITIVE_LIBRARY))
 
 
-def build_discovery_context(stage3_ledger_path: Path) -> dict[str, Any]:
-    events = read_experiment_ledger(stage3_ledger_path)
-    if not events:
-        raise ValueError("stage-three research ledger is empty")
-    _reject_unsafe_ledger_fields(events)
-
-    registrations = [
-        event for event in events if event.get("event_type") == "registered"
-    ]
-    completions = [
-        event for event in events if event.get("event_type") == "completed"
-    ]
-    if not registrations or not completions:
-        raise ValueError(
-            "stage-three research ledger requires registered and completed events"
+def build_discovery_context() -> dict[str, Any]:
+    events = read_experiment_ledger(_STAGE3_RESEARCH_LEDGER)
+    registration, completion = _validated_stage3_source(events)
+    registration_lock = {
+        key: registration[key]
+        for key in (
+            "experiment_id",
+            "family_id",
+            "protocol_version",
+            "protocol_fingerprint",
+            "development_data_fingerprint",
+            "candidate_set_fingerprint",
+            "config_fingerprint",
+            "candidate_profiles",
+            "hypothesis_ids",
         )
-    experiment_ids = {
-        str(event.get("experiment_id", ""))
-        for event in registrations
-        if event.get("experiment_id")
     }
-    if len(experiment_ids) != 1:
-        raise ValueError("stage-three research ledger must contain one experiment")
-    experiment_id = next(iter(experiment_ids))
-    if any(
-        event.get("experiment_id") != experiment_id
-        for event in registrations
-    ):
-        raise ValueError(
-            "stage-three research ledger contains an incomplete registration"
+    development_outcome = {
+        key: completion[key]
+        for key in (
+            "rank_winner",
+            "selected_profile",
+            "promoted",
+            "winner_holm_adjusted_p_value",
+            "winner_reject_incremental_null",
         )
-    matching_completions = [
-        event
-        for event in completions
-        if event.get("experiment_id") == experiment_id
-    ]
-    if not matching_completions:
-        raise ValueError("stage-three experiment has no matching completion")
-    completion = matching_completions[-1]
-    if completion.get("holdout_metrics_redacted") is not True:
-        raise ValueError("stage-three completion must redact holdout metrics")
-    registration = registrations[-1]
-
+    }
     source_summary = {
-        "experiment_id": experiment_id,
-        "family_id": registration.get("family_id", ""),
-        "protocol_version": registration.get("protocol_version", ""),
-        "protocol_fingerprint": registration.get("protocol_fingerprint", ""),
-        "development_data_fingerprint": registration.get(
-            "development_data_fingerprint", ""
+        **registration_lock,
+        "prior_candidate_profiles": sorted(registration["candidate_profiles"]),
+        "prior_hypothesis_ids": sorted(registration["hypothesis_ids"]),
+        "development_only_outcome": development_outcome,
+        "source_event_fingerprint": _stable_hash(
+            {
+                "registration_lock": registration_lock,
+                "development_outcome": development_outcome,
+            }
         ),
-        "candidate_set_fingerprint": registration.get(
-            "candidate_set_fingerprint", ""
-        ),
-        "prior_candidate_profiles": sorted(
-            str(value) for value in registration.get("candidate_profiles", [])
-        ),
-        "prior_hypothesis_ids": sorted(
-            str(value) for value in registration.get("hypothesis_ids", [])
-        ),
-        "development_only_outcome": {
-            "rank_winner": completion.get("rank_winner", ""),
-            "selected_profile": completion.get("selected_profile", ""),
-            "promoted": bool(completion.get("promoted", False)),
-            "winner_holm_adjusted_p_value": float(
-                completion.get("winner_holm_adjusted_p_value", 1.0)
-            ),
-            "winner_reject_incremental_null": bool(
-                completion.get("winner_reject_incremental_null", False)
-            ),
-        },
     }
+    source_summary.pop("candidate_profiles")
+    source_summary.pop("hypothesis_ids")
     context: dict[str, Any] = {
         "schema_version": DISCOVERY_PROTOCOL["schema_version"],
         "discovery_protocol_version": DISCOVERY_PROTOCOL["protocol_version"],
@@ -217,9 +325,9 @@ def build_discovery_context(stage3_ledger_path: Path) -> dict[str, Any]:
         "research_constraints": {
             "frozen_stage_one_parameters": True,
             "previous_factor_family_exhausted": True,
-            "arbitrary_formulas_allowed": False,
+            "free_form_implementation_allowed": False,
             "numeric_parameters_allowed": False,
-            "registered_primitives_only": True,
+            "registered_codes_only": True,
             "proposal_card_count": DISCOVERY_PROTOCOL["proposal_card_count"],
             "backtest_authorized": False,
             "statistical_budget_consumed": False,
@@ -234,66 +342,18 @@ def build_discovery_context(stage3_ledger_path: Path) -> dict[str, Any]:
         "primitive_library": primitive_library_rows(),
     }
     context["context_fingerprint"] = _stable_hash(context)
+    _validate_context(context)
     return context
 
 
-def build_proposal_prompt(context: dict[str, Any]) -> str:
-    _validate_context(context)
-    return "\n".join(
-        [
-            "# Stage Four Factor Hypothesis Proposal",
-            "",
-            "You are the proposal pass in a governed factor-discovery loop.",
-            "Return JSON only and follow the supplied schema.",
-            "",
-            "Rules:",
-            "- Propose exactly five cards using five distinct registered primitives.",
-            "- Do not propose Bollinger parameter changes, formulas, thresholds, or numbers.",
-            "- Use only lagged OHLCV information represented by the primitive library.",
-            "- Make every thesis causal, falsifiable, and distinct from the exhausted family.",
-            "- Do not infer or request test, forward, or other holdout results.",
-            "- Do not run a backtest or claim excess return.",
-            "",
-            "Response schema:",
-            json.dumps(proposal_response_schema(), indent=2, ensure_ascii=False),
-            "",
-            "Sanitized research context:",
-            json.dumps(context, indent=2, sort_keys=True, ensure_ascii=False),
-        ]
-    )
+def build_proposal_prompt() -> str:
+    return _render_proposal_prompt(build_discovery_context())
 
 
-def build_reflection_prompt(
-    context: dict[str, Any],
-    proposal_payload: dict[str, Any],
-) -> str:
-    _validate_context(context)
+def build_reflection_prompt(proposal_payload: dict[str, Any]) -> str:
+    context = build_discovery_context()
     proposal = validate_proposal(proposal_payload)
-    return "\n".join(
-        [
-            "# Stage Four Factor Hypothesis Reflection",
-            "",
-            "You are the independent reflection pass for the proposal below.",
-            "Return JSON only and follow the supplied schema.",
-            "",
-            "Rules:",
-            "- Review every card exactly once.",
-            "- Reject or revise overlap, weak mechanisms, lookahead risk, hidden tuning,",
-            "  unavailable data, and claims that are not falsifiable.",
-            "- Retain between two and four final cards.",
-            "- A revision must keep the same card ID and primitive.",
-            "- Do not add formulas, thresholds, numbers, or new primitives.",
-            "- Do not access holdouts, run a backtest, or claim performance.",
-            "",
-            "Response schema:",
-            json.dumps(reflection_response_schema(), indent=2, ensure_ascii=False),
-            "",
-            f"Context fingerprint: `{context['context_fingerprint']}`",
-            "",
-            "Proposal:",
-            json.dumps(proposal, indent=2, sort_keys=True, ensure_ascii=False),
-        ]
-    )
+    return _render_reflection_prompt(context, proposal)
 
 
 def validate_proposal(payload: dict[str, Any]) -> dict[str, Any]:
@@ -319,17 +379,17 @@ def validate_reflection(
     proposal = validate_proposal(proposal_payload)
     _require_exact_keys(
         payload,
-        {"schema_version", "llm", "reviews", "portfolio_rationale"},
+        {"schema_version", "llm", "reviews", "portfolio_assessment"},
         "reflection",
     )
     if payload["schema_version"] != DISCOVERY_PROTOCOL["schema_version"]:
         raise ValueError("reflection schema_version does not match discovery protocol")
     llm = _validate_llm_metadata(payload["llm"], "reflection.llm")
-    rationale = _validate_narrative(
-        payload["portfolio_rationale"],
-        "reflection.portfolio_rationale",
-        minimum=24,
-        maximum=1000,
+    assessment = _validate_code_list(
+        payload["portfolio_assessment"],
+        _PORTFOLIO_ASSESSMENTS,
+        "reflection.portfolio_assessment",
+        minimum=2,
     )
     proposal_by_id = {card["card_id"]: card for card in proposal["cards"]}
     raw_reviews = payload["reviews"]
@@ -342,13 +402,14 @@ def validate_reflection(
         label = f"reflection.reviews[{index}]"
         if not isinstance(raw_review, dict):
             raise ValueError(f"{label} must be an object")
-        required = {"card_id", "decision", "issues", "rationale"}
+        required = {"card_id", "decision", "issues"}
         allowed = required | {"revised_card"}
         missing = required - set(raw_review)
         extra = set(raw_review) - allowed
         if missing or extra:
             raise ValueError(
-                f"{label} has invalid keys: missing={sorted(missing)}, extra={sorted(extra)}"
+                f"{label} has invalid keys: missing={sorted(missing)}, "
+                f"extra={sorted(extra)}"
             )
         card_id = str(raw_review["card_id"])
         if card_id not in proposal_by_id:
@@ -359,19 +420,11 @@ def validate_reflection(
         decision = str(raw_review["decision"])
         if decision not in _REFLECTION_DECISIONS:
             raise ValueError(f"{label}.decision is not registered")
-        issues = raw_review["issues"]
-        if (
-            not isinstance(issues, list)
-            or not issues
-            or len(issues) != len(set(issues))
-            or any(issue not in _REFLECTION_ISSUES for issue in issues)
-        ):
-            raise ValueError(f"{label}.issues are invalid")
-        review_rationale = _validate_narrative(
-            raw_review["rationale"],
-            f"{label}.rationale",
-            minimum=16,
-            maximum=600,
+        issues = _validate_code_list(
+            raw_review["issues"],
+            _REFLECTION_ISSUES,
+            f"{label}.issues",
+            minimum=1,
         )
         revised_card = None
         if decision == "retain":
@@ -380,7 +433,7 @@ def validate_reflection(
             final_cards.append(proposal_by_id[card_id])
         elif decision == "reject":
             if "none" in issues or "revised_card" in raw_review:
-                raise ValueError(f"{label} reject decision cannot include a revised card")
+                raise ValueError(f"{label} reject decision cannot include revised_card")
         else:
             if "none" in issues or "revised_card" not in raw_review:
                 raise ValueError(f"{label} revise decision requires revised_card")
@@ -394,8 +447,7 @@ def validate_reflection(
         review = {
             "card_id": card_id,
             "decision": decision,
-            "issues": list(issues),
-            "rationale": review_rationale,
+            "issues": issues,
         }
         if revised_card is not None:
             review["revised_card"] = revised_card
@@ -415,19 +467,18 @@ def validate_reflection(
         "schema_version": DISCOVERY_PROTOCOL["schema_version"],
         "llm": llm,
         "reviews": reviews,
-        "portfolio_rationale": rationale,
+        "portfolio_assessment": assessment,
         "final_cards": final_cards,
     }
 
 
 def build_hypothesis_batch(
-    context: dict[str, Any],
     proposal_payload: dict[str, Any],
     reflection_payload: dict[str, Any],
 ) -> dict[str, Any]:
-    _validate_context(context)
+    context = build_discovery_context()
     proposal = validate_proposal(proposal_payload)
-    reflection = validate_reflection(reflection_payload, proposal)
+    reflection = validate_reflection(reflection_payload, proposal_payload)
     protocol_fingerprint = _stable_hash(dict(DISCOVERY_PROTOCOL))
     proposal_fingerprint = _stable_hash(proposal)
     reflection_fingerprint = _stable_hash(reflection)
@@ -438,20 +489,14 @@ def build_hypothesis_batch(
         "proposal_fingerprint": proposal_fingerprint,
         "reflection_fingerprint": reflection_fingerprint,
     }
-    batch_id = _stable_hash(identity)[:24]
-    rejected_ids = sorted(
-        review["card_id"]
-        for review in reflection["reviews"]
-        if review["decision"] == "reject"
-    )
     batch = {
         "schema_version": DISCOVERY_PROTOCOL["schema_version"],
-        "batch_id": batch_id,
+        "batch_id": _stable_hash(identity)[:24],
         "family_id": DISCOVERY_PROTOCOL["family_id"],
         "protocol_version": DISCOVERY_PROTOCOL["protocol_version"],
         "protocol_fingerprint": protocol_fingerprint,
         "context_fingerprint": context["context_fingerprint"],
-        "context_snapshot": json.loads(json.dumps(context)),
+        "context_snapshot": context,
         "source_experiment_id": context["source_research"]["experiment_id"],
         "proposal_fingerprint": proposal_fingerprint,
         "reflection_fingerprint": reflection_fingerprint,
@@ -459,24 +504,121 @@ def build_hypothesis_batch(
         "reflection_llm": reflection["llm"],
         "proposal_cards": proposal["cards"],
         "reflection_reviews": reflection["reviews"],
-        "portfolio_rationale": reflection["portfolio_rationale"],
+        "portfolio_assessment": reflection["portfolio_assessment"],
         "final_cards": reflection["final_cards"],
-        "rejected_card_ids": rejected_ids,
+        "rejected_card_ids": sorted(
+            review["card_id"]
+            for review in reflection["reviews"]
+            if review["decision"] == "reject"
+        ),
         "approval_status": "pending_human_review",
         "llm_used": True,
         "backtest_authorized": False,
         "statistical_budget_consumed": False,
         "holdout_accessed": False,
     }
-    _validate_hypothesis_batch(batch)
+    validate_hypothesis_batch(batch)
     return batch
 
 
-def register_hypothesis_batch(
-    ledger_path: Path,
-    batch: dict[str, Any],
-) -> dict[str, Any]:
-    _validate_hypothesis_batch(batch)
+def validate_hypothesis_batch(batch: dict[str, Any]) -> None:
+    required = {
+        "schema_version",
+        "batch_id",
+        "family_id",
+        "protocol_version",
+        "protocol_fingerprint",
+        "context_fingerprint",
+        "context_snapshot",
+        "source_experiment_id",
+        "proposal_fingerprint",
+        "reflection_fingerprint",
+        "proposal_llm",
+        "reflection_llm",
+        "proposal_cards",
+        "reflection_reviews",
+        "portfolio_assessment",
+        "final_cards",
+        "rejected_card_ids",
+        "approval_status",
+        "llm_used",
+        "backtest_authorized",
+        "statistical_budget_consumed",
+        "holdout_accessed",
+    }
+    _require_exact_keys(batch, required, "hypothesis batch")
+    if (
+        batch["schema_version"] != DISCOVERY_PROTOCOL["schema_version"]
+        or batch["family_id"] != DISCOVERY_PROTOCOL["family_id"]
+        or batch["protocol_version"] != DISCOVERY_PROTOCOL["protocol_version"]
+    ):
+        raise ValueError("hypothesis batch protocol identity is invalid")
+    expected_protocol_fingerprint = _stable_hash(dict(DISCOVERY_PROTOCOL))
+    if batch["protocol_fingerprint"] != expected_protocol_fingerprint:
+        raise ValueError("hypothesis batch protocol fingerprint is invalid")
+    if (
+        batch["approval_status"] != "pending_human_review"
+        or batch["llm_used"] is not True
+        or batch["backtest_authorized"] is not False
+        or batch["statistical_budget_consumed"] is not False
+        or batch["holdout_accessed"] is not False
+    ):
+        raise ValueError("hypothesis batch permissions are invalid")
+    context = batch["context_snapshot"]
+    _validate_context(context)
+    if context != build_discovery_context():
+        raise ValueError(
+            "hypothesis batch context is not bound to the canonical stage-three ledger"
+        )
+    if (
+        batch["context_fingerprint"] != context["context_fingerprint"]
+        or batch["source_experiment_id"]
+        != context["source_research"]["experiment_id"]
+    ):
+        raise ValueError("hypothesis batch source context is invalid")
+
+    proposal_payload = {
+        "schema_version": batch["schema_version"],
+        "llm": batch["proposal_llm"],
+        "cards": [_raw_card(card) for card in batch["proposal_cards"]],
+    }
+    proposal = validate_proposal(proposal_payload)
+    reflection_payload = {
+        "schema_version": batch["schema_version"],
+        "llm": batch["reflection_llm"],
+        "reviews": [_raw_review(review) for review in batch["reflection_reviews"]],
+        "portfolio_assessment": batch["portfolio_assessment"],
+    }
+    reflection = validate_reflection(reflection_payload, proposal_payload)
+    if batch["final_cards"] != reflection["final_cards"]:
+        raise ValueError("hypothesis batch final cards do not match reflection")
+    rejected_ids = sorted(
+        review["card_id"]
+        for review in reflection["reviews"]
+        if review["decision"] == "reject"
+    )
+    if batch["rejected_card_ids"] != rejected_ids:
+        raise ValueError("hypothesis batch rejected cards do not match reflection")
+    proposal_fingerprint = _stable_hash(proposal)
+    reflection_fingerprint = _stable_hash(reflection)
+    if (
+        batch["proposal_fingerprint"] != proposal_fingerprint
+        or batch["reflection_fingerprint"] != reflection_fingerprint
+    ):
+        raise ValueError("hypothesis batch response fingerprints are invalid")
+    identity = {
+        "family_id": batch["family_id"],
+        "protocol_fingerprint": batch["protocol_fingerprint"],
+        "context_fingerprint": batch["context_fingerprint"],
+        "proposal_fingerprint": batch["proposal_fingerprint"],
+        "reflection_fingerprint": batch["reflection_fingerprint"],
+    }
+    if batch["batch_id"] != _stable_hash(identity)[:24]:
+        raise ValueError("hypothesis batch ID does not match its content")
+
+
+def register_hypothesis_batch(batch: dict[str, Any]) -> dict[str, Any]:
+    validate_hypothesis_batch(batch)
 
     def build_event(events: list[dict[str, Any]]) -> dict[str, Any]:
         cohort = [
@@ -547,48 +689,47 @@ def register_hypothesis_batch(
             "holdout_accessed": False,
         }
 
-    return _append_ledger_event(Path(ledger_path), build_event)
+    return _append_ledger_event(_HYPOTHESIS_DISCOVERY_LEDGER, build_event)
 
 
-def read_hypothesis_ledger(ledger_path: Path) -> list[dict[str, Any]]:
-    path = Path(ledger_path)
-    if not path.exists():
+def read_hypothesis_ledger() -> list[dict[str, Any]]:
+    if not _HYPOTHESIS_DISCOVERY_LEDGER.exists():
         return []
-    with path.open("r", encoding="utf-8") as handle:
+    with _HYPOTHESIS_DISCOVERY_LEDGER.open("r", encoding="utf-8") as handle:
         return _parse_ledger(handle.read())
 
 
-def write_preparation_outputs(context: dict[str, Any], output_dir: Path) -> None:
+def write_preparation_outputs(output_dir: Path) -> None:
+    context = build_discovery_context()
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     _write_json(output_dir / "discovery_context.json", context)
     _write_json(output_dir / "discovery_protocol.json", dict(DISCOVERY_PROTOCOL))
     _write_json(output_dir / "primitive_library.json", primitive_library_rows())
-    _write_json(output_dir / "proposal_schema.json", proposal_response_schema())
+    _write_json(output_dir / "proposal_schema.json", proposal_response_shape())
     (output_dir / "proposal_prompt.md").write_text(
-        build_proposal_prompt(context),
+        _render_proposal_prompt(context),
         encoding="utf-8",
     )
 
 
 def write_reflection_outputs(
-    context: dict[str, Any],
     proposal_payload: dict[str, Any],
     output_dir: Path,
 ) -> None:
+    context = build_discovery_context()
     proposal = validate_proposal(proposal_payload)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     _write_json(output_dir / "validated_proposal.json", proposal)
-    _write_json(output_dir / "reflection_schema.json", reflection_response_schema())
+    _write_json(output_dir / "reflection_schema.json", reflection_response_shape())
     (output_dir / "reflection_prompt.md").write_text(
-        build_reflection_prompt(context, proposal),
+        _render_reflection_prompt(context, proposal),
         encoding="utf-8",
     )
 
 
 def write_batch_outputs(
-    context: dict[str, Any],
     proposal_payload: dict[str, Any],
     reflection_payload: dict[str, Any],
     batch: dict[str, Any],
@@ -596,25 +737,25 @@ def write_batch_outputs(
     output_dir: Path,
 ) -> None:
     proposal = validate_proposal(proposal_payload)
-    reflection = validate_reflection(reflection_payload, proposal)
+    reflection = validate_reflection(reflection_payload, proposal_payload)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(output_dir / "discovery_context.json", context)
+    _write_json(output_dir / "discovery_context.json", batch["context_snapshot"])
     _write_json(output_dir / "validated_proposal.json", proposal)
     _write_json(output_dir / "validated_reflection.json", reflection)
     _write_json(output_dir / "hypothesis_batch.json", batch)
     _write_json(output_dir / "hypothesis_ledger_event.json", ledger_event)
     (output_dir / "report.md").write_text(
-        build_hypothesis_report(context, batch, ledger_event),
+        build_hypothesis_report(batch, ledger_event),
         encoding="utf-8",
     )
 
 
 def build_hypothesis_report(
-    context: dict[str, Any],
     batch: dict[str, Any],
     ledger_event: dict[str, Any],
 ) -> str:
+    validate_hypothesis_batch(batch)
     lines = [
         "# TSLA 因子假设发现：阶段四",
         "",
@@ -622,7 +763,7 @@ def build_hypothesis_report(
         "",
         "- 本阶段由 LLM 提案并自我反思，但不运行 Backtrader。",
         "- 输入只含阶段三脱敏开发期结论，不含 test/forward 指标。",
-        "- 不允许修改冻结的布林参数、给出任意公式或数值阈值。",
+        "- LLM 只能选择注册代码，不能提交自由公式、参数或阈值。",
         "- 当前批次等待人工审批，不授权回测，也不消耗统计搜索预算。",
         "",
         "## 批次",
@@ -630,15 +771,14 @@ def build_hypothesis_report(
         f"- Batch ID: `{batch['batch_id']}`",
         f"- Context fingerprint: `{batch['context_fingerprint']}`",
         f"- Registration: `{ledger_event['registration_type']}`",
-        f"- Proposal model: `{batch['proposal_llm']['provider']}/{batch['proposal_llm']['model_id']}`",
-        f"- Reflection model: `{batch['reflection_llm']['provider']}/{batch['reflection_llm']['model_id']}`",
+        f"- Proposal model: `{ledger_event['proposal_model']}`",
+        f"- Reflection model: `{ledger_event['reflection_model']}`",
         f"- Approval status: `{batch['approval_status']}`",
         "",
         "## 待审批假设",
         "",
     ]
     for card in batch["final_cards"]:
-        primitive = _PRIMITIVE_BY_ID[card["primitive_id"]]
         lines.extend(
             [
                 f"### {card['title']}",
@@ -648,19 +788,29 @@ def build_hypothesis_report(
                 f"- Role: `{card['role']}`",
                 f"- Direction: `{card['direction_scope']}`",
                 f"- Horizon bucket: `{card['horizon_bucket']}`",
-                f"- Required data: `{', '.join(primitive['data_columns'])}`",
+                f"- Required data: `{', '.join(card['data_columns'])}`",
+                f"- Thesis code: `{card['thesis_code']}`",
                 f"- Thesis: {card['thesis']}",
+                f"- Mechanism code: `{card['mechanism_code']}`",
                 f"- Mechanism: {card['mechanism']}",
+                f"- Falsification code: `{card['falsification_code']}`",
                 f"- Falsification: {card['falsification']}",
                 "",
             ]
         )
+    rejected = [
+        review
+        for review in batch["reflection_reviews"]
+        if review["decision"] == "reject"
+    ]
+    lines.extend(["## 反思结果", ""])
+    for review in rejected:
+        lines.append(
+            f"- `{review['card_id']}` rejected: `{', '.join(review['issues'])}`"
+        )
     lines.extend(
         [
-            "## 反思结果",
-            "",
-            f"- Rejected cards: `{', '.join(batch['rejected_card_ids']) or 'none'}`",
-            f"- Portfolio rationale: {batch['portfolio_rationale']}",
+            f"- Portfolio assessment: `{', '.join(batch['portfolio_assessment'])}`",
             "",
             "## 下一门槛",
             "",
@@ -671,48 +821,46 @@ def build_hypothesis_report(
     return "\n".join(lines) + "\n"
 
 
-def proposal_response_schema() -> dict[str, Any]:
+def proposal_response_shape() -> dict[str, Any]:
     return {
         "schema_version": 1,
         "llm": {
-            "provider": "non-empty string",
-            "model_id": "non-empty string",
-            "run_id": "non-empty string",
+            "provider": "registered identifier",
+            "model_id": "registered identifier",
+            "run_id": "registered identifier",
         },
         "cards": [
             {
                 "card_id": "hyp_unique_slug",
-                "title": "narrative without numbers",
                 "primitive_id": "registered primitive_id",
                 "role": "role allowed by primitive",
                 "direction_scope": "long | short | both",
                 "horizon_bucket": "horizon allowed by primitive",
-                "thesis": "causal and falsifiable narrative",
-                "mechanism": "mechanism narrative",
-                "falsification": "development-only rejection condition",
+                "thesis_code": "code registered by primitive",
+                "mechanism_code": "code registered by primitive",
+                "falsification_code": "code registered by primitive",
             }
         ],
     }
 
 
-def reflection_response_schema() -> dict[str, Any]:
+def reflection_response_shape() -> dict[str, Any]:
     return {
         "schema_version": 1,
         "llm": {
-            "provider": "non-empty string",
-            "model_id": "non-empty string",
-            "run_id": "non-empty string",
+            "provider": "registered identifier",
+            "model_id": "registered identifier",
+            "run_id": "registered identifier",
         },
         "reviews": [
             {
                 "card_id": "proposal card_id",
                 "decision": "retain | revise | reject",
                 "issues": sorted(_REFLECTION_ISSUES),
-                "rationale": "critical narrative",
-                "revised_card": "required only for revise",
+                "revised_card": "registered-code card required only for revise",
             }
         ],
-        "portfolio_rationale": "why the surviving cards are distinct",
+        "portfolio_assessment": sorted(_PORTFOLIO_ASSESSMENTS),
     }
 
 
@@ -721,6 +869,77 @@ def load_json_object(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{path} must contain a JSON object")
     return value
+
+
+def _validated_stage3_source(
+    events: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if not events:
+        raise ValueError("stage-three research ledger is empty")
+    _reject_unsafe_source_fields(events)
+    registrations = [
+        event for event in events if event.get("event_type") == "registered"
+    ]
+    completions = [
+        event for event in events if event.get("event_type") == "completed"
+    ]
+    if not registrations or not completions:
+        raise ValueError(
+            "stage-three research ledger requires registered and completed events"
+        )
+    for event in registrations:
+        _require_exact_keys(
+            event,
+            _STAGE3_REGISTRATION_KEYS,
+            "stage-three registration",
+        )
+    for event in completions:
+        _require_exact_keys(
+            event,
+            _STAGE3_COMPLETION_KEYS,
+            "stage-three completion",
+        )
+    experiment_ids = {str(event["experiment_id"]) for event in registrations}
+    if len(experiment_ids) != 1:
+        raise ValueError("stage-three research ledger must contain one experiment")
+    experiment_id = next(iter(experiment_ids))
+    matching_completions = [
+        event for event in completions if event["experiment_id"] == experiment_id
+    ]
+    if len(matching_completions) != len(completions):
+        raise ValueError("stage-three ledger contains a foreign completion")
+    registration = max(
+        registrations,
+        key=lambda event: int(event["event_sequence"]),
+    )
+    completion = max(
+        matching_completions,
+        key=lambda event: int(event["event_sequence"]),
+    )
+    if (
+        registration["family_id"] != "tsla_bollinger_structural_factors_v1"
+        or registration["protocol_version"] != "stage3-v1"
+        or set(registration["candidate_profiles"]) != _EXPECTED_STAGE3_PROFILES
+        or set(registration["hypothesis_ids"]) != _EXPECTED_STAGE3_HYPOTHESES
+    ):
+        raise ValueError("stage-three source family is not the governed experiment")
+    for key in (
+        "protocol_fingerprint",
+        "development_data_fingerprint",
+        "candidate_set_fingerprint",
+        "config_fingerprint",
+    ):
+        if not _SHA256.fullmatch(str(registration[key])):
+            raise ValueError(f"stage-three {key} is invalid")
+    p_value = float(completion["winner_holm_adjusted_p_value"])
+    if (
+        not math.isfinite(p_value)
+        or not 0.0 <= p_value <= 1.0
+        or completion["holdout_metrics_redacted"] is not True
+        or completion["llm_used"] is not False
+    ):
+        raise ValueError("stage-three completion governance fields are invalid")
+    return registration, completion
 
 
 def _validate_context(context: dict[str, Any]) -> None:
@@ -735,134 +954,100 @@ def _validate_context(context: dict[str, Any]) -> None:
         "context_fingerprint",
     }
     _require_exact_keys(context, required, "discovery context")
-    if context["schema_version"] != DISCOVERY_PROTOCOL["schema_version"]:
-        raise ValueError("discovery context schema_version is invalid")
-    if context["discovery_protocol_version"] != DISCOVERY_PROTOCOL["protocol_version"]:
-        raise ValueError("discovery context protocol_version is invalid")
-    if context["discovery_family_id"] != DISCOVERY_PROTOCOL["family_id"]:
-        raise ValueError("discovery context family_id is invalid")
-    constraints = context["research_constraints"]
+    _reject_unsafe_source_fields(context)
     if (
-        not isinstance(constraints, dict)
-        or constraints.get("backtest_authorized") is not False
+        context["schema_version"] != DISCOVERY_PROTOCOL["schema_version"]
+        or context["discovery_protocol_version"]
+        != DISCOVERY_PROTOCOL["protocol_version"]
+        or context["discovery_family_id"] != DISCOVERY_PROTOCOL["family_id"]
+    ):
+        raise ValueError("discovery context protocol identity is invalid")
+    source_keys = {
+        "experiment_id",
+        "family_id",
+        "protocol_version",
+        "protocol_fingerprint",
+        "development_data_fingerprint",
+        "candidate_set_fingerprint",
+        "config_fingerprint",
+        "prior_candidate_profiles",
+        "prior_hypothesis_ids",
+        "development_only_outcome",
+        "source_event_fingerprint",
+    }
+    source = context["source_research"]
+    _require_exact_keys(source, source_keys, "discovery context source")
+    outcome_keys = {
+        "rank_winner",
+        "selected_profile",
+        "promoted",
+        "winner_holm_adjusted_p_value",
+        "winner_reject_incremental_null",
+    }
+    _require_exact_keys(
+        source["development_only_outcome"],
+        outcome_keys,
+        "discovery development outcome",
+    )
+    for key in (
+        "protocol_fingerprint",
+        "development_data_fingerprint",
+        "candidate_set_fingerprint",
+        "config_fingerprint",
+        "source_event_fingerprint",
+    ):
+        if not _SHA256.fullmatch(str(source[key])):
+            raise ValueError(f"discovery context {key} is invalid")
+    constraints = context["research_constraints"]
+    constraint_keys = {
+        "frozen_stage_one_parameters",
+        "previous_factor_family_exhausted",
+        "free_form_implementation_allowed",
+        "numeric_parameters_allowed",
+        "registered_codes_only",
+        "proposal_card_count",
+        "backtest_authorized",
+        "statistical_budget_consumed",
+        "human_approval_required",
+    }
+    _require_exact_keys(
+        constraints,
+        constraint_keys,
+        "discovery context constraints",
+    )
+    if (
+        constraints.get("backtest_authorized") is not False
         or constraints.get("statistical_budget_consumed") is not False
         or constraints.get("human_approval_required") is not True
-        or constraints.get("registered_primitives_only") is not True
+        or constraints.get("registered_codes_only") is not True
         or constraints.get("numeric_parameters_allowed") is not False
-        or constraints.get("arbitrary_formulas_allowed") is not False
+        or constraints.get("free_form_implementation_allowed") is not False
     ):
         raise ValueError("discovery context permissions are invalid")
     permissions = context["data_permissions"]
+    permission_keys = {
+        "development_summary",
+        "historical_holdouts",
+        "market_data",
+        "strategy_execution",
+    }
+    _require_exact_keys(
+        permissions,
+        permission_keys,
+        "discovery context data permissions",
+    )
     if (
-        not isinstance(permissions, dict)
-        or permissions.get("historical_holdouts") != "blocked"
+        permissions.get("historical_holdouts") != "blocked"
         or permissions.get("market_data") != "not_provided"
         or permissions.get("strategy_execution") != "blocked"
     ):
         raise ValueError("discovery context data permissions are invalid")
     if context["primitive_library"] != primitive_library_rows():
         raise ValueError("discovery context primitive library has drifted")
-    source = context["source_research"]
-    if not isinstance(source, dict) or not source.get("experiment_id"):
-        raise ValueError("discovery context source experiment is invalid")
     fingerprint_payload = dict(context)
     fingerprint = fingerprint_payload.pop("context_fingerprint")
     if fingerprint != _stable_hash(fingerprint_payload):
         raise ValueError("discovery context fingerprint does not match its content")
-
-
-def _validate_hypothesis_batch(batch: dict[str, Any]) -> None:
-    required = {
-        "schema_version",
-        "batch_id",
-        "family_id",
-        "protocol_version",
-        "protocol_fingerprint",
-        "context_fingerprint",
-        "context_snapshot",
-        "source_experiment_id",
-        "proposal_fingerprint",
-        "reflection_fingerprint",
-        "proposal_llm",
-        "reflection_llm",
-        "proposal_cards",
-        "reflection_reviews",
-        "portfolio_rationale",
-        "final_cards",
-        "rejected_card_ids",
-        "approval_status",
-        "llm_used",
-        "backtest_authorized",
-        "statistical_budget_consumed",
-        "holdout_accessed",
-    }
-    _require_exact_keys(batch, required, "hypothesis batch")
-    if (
-        batch["schema_version"] != DISCOVERY_PROTOCOL["schema_version"]
-        or batch["family_id"] != DISCOVERY_PROTOCOL["family_id"]
-        or batch["protocol_version"] != DISCOVERY_PROTOCOL["protocol_version"]
-    ):
-        raise ValueError("hypothesis batch protocol identity is invalid")
-    expected_protocol_fingerprint = _stable_hash(dict(DISCOVERY_PROTOCOL))
-    if batch["protocol_fingerprint"] != expected_protocol_fingerprint:
-        raise ValueError("hypothesis batch protocol fingerprint is invalid")
-    if (
-        batch["approval_status"] != "pending_human_review"
-        or batch["llm_used"] is not True
-        or batch["backtest_authorized"] is not False
-        or batch["statistical_budget_consumed"] is not False
-        or batch["holdout_accessed"] is not False
-    ):
-        raise ValueError("hypothesis batch permissions are invalid")
-
-    context = batch["context_snapshot"]
-    _validate_context(context)
-    if (
-        batch["context_fingerprint"] != context["context_fingerprint"]
-        or batch["source_experiment_id"]
-        != context["source_research"]["experiment_id"]
-    ):
-        raise ValueError("hypothesis batch source context is invalid")
-
-    proposal_payload = {
-        "schema_version": batch["schema_version"],
-        "llm": batch["proposal_llm"],
-        "cards": batch["proposal_cards"],
-    }
-    proposal = validate_proposal(proposal_payload)
-    reflection_payload = {
-        "schema_version": batch["schema_version"],
-        "llm": batch["reflection_llm"],
-        "reviews": batch["reflection_reviews"],
-        "portfolio_rationale": batch["portfolio_rationale"],
-    }
-    reflection = validate_reflection(reflection_payload, proposal)
-    if batch["final_cards"] != reflection["final_cards"]:
-        raise ValueError("hypothesis batch final cards do not match reflection")
-    rejected_ids = sorted(
-        review["card_id"]
-        for review in reflection["reviews"]
-        if review["decision"] == "reject"
-    )
-    if batch["rejected_card_ids"] != rejected_ids:
-        raise ValueError("hypothesis batch rejected cards do not match reflection")
-
-    proposal_fingerprint = _stable_hash(proposal)
-    reflection_fingerprint = _stable_hash(reflection)
-    if (
-        batch["proposal_fingerprint"] != proposal_fingerprint
-        or batch["reflection_fingerprint"] != reflection_fingerprint
-    ):
-        raise ValueError("hypothesis batch response fingerprints are invalid")
-    identity = {
-        "family_id": batch["family_id"],
-        "protocol_fingerprint": batch["protocol_fingerprint"],
-        "context_fingerprint": batch["context_fingerprint"],
-        "proposal_fingerprint": batch["proposal_fingerprint"],
-        "reflection_fingerprint": batch["reflection_fingerprint"],
-    }
-    if batch["batch_id"] != _stable_hash(identity)[:24]:
-        raise ValueError("hypothesis batch ID does not match its content")
 
 
 def _validate_cards(
@@ -884,7 +1069,7 @@ def _validate_cards(
 def _validate_card(raw_card: Any, label: str) -> dict[str, Any]:
     if not isinstance(raw_card, dict):
         raise ValueError(f"{label} must be an object")
-    _require_exact_keys(raw_card, _CARD_KEYS, label)
+    _require_exact_keys(raw_card, _RAW_CARD_KEYS, label)
     card_id = str(raw_card["card_id"])
     if not _CARD_ID.fullmatch(card_id):
         raise ValueError(f"{label}.card_id is invalid")
@@ -893,35 +1078,24 @@ def _validate_card(raw_card: Any, label: str) -> dict[str, Any]:
     if primitive is None:
         raise ValueError(f"{label}.primitive_id is not registered")
     role = str(raw_card["role"])
+    direction_scope = str(raw_card["direction_scope"])
+    horizon = str(raw_card["horizon_bucket"])
     if role not in primitive["allowed_roles"]:
         raise ValueError(f"{label}.role is not allowed for {primitive_id}")
-    direction_scope = str(raw_card["direction_scope"])
     if direction_scope not in _DIRECTION_SCOPES:
         raise ValueError(f"{label}.direction_scope is invalid")
-    horizon = str(raw_card["horizon_bucket"])
     if horizon not in primitive["allowed_horizons"]:
         raise ValueError(f"{label}.horizon_bucket is not allowed for {primitive_id}")
+    for key in ("thesis_code", "mechanism_code", "falsification_code"):
+        if raw_card[key] != primitive[key]:
+            raise ValueError(f"{label}.{key} is not registered for {primitive_id}")
     return {
-        "card_id": card_id,
-        "title": _validate_narrative(
-            raw_card["title"], f"{label}.title", minimum=8, maximum=100
-        ),
-        "primitive_id": primitive_id,
-        "role": role,
-        "direction_scope": direction_scope,
-        "horizon_bucket": horizon,
-        "thesis": _validate_narrative(
-            raw_card["thesis"], f"{label}.thesis", minimum=24, maximum=600
-        ),
-        "mechanism": _validate_narrative(
-            raw_card["mechanism"], f"{label}.mechanism", minimum=24, maximum=600
-        ),
-        "falsification": _validate_narrative(
-            raw_card["falsification"],
-            f"{label}.falsification",
-            minimum=24,
-            maximum=600,
-        ),
+        **{key: raw_card[key] for key in _RAW_CARD_KEYS},
+        "title": primitive["title"],
+        "data_columns": list(primitive["data_columns"]),
+        "thesis": primitive["thesis"],
+        "mechanism": primitive["mechanism"],
+        "falsification": primitive["falsification"],
     }
 
 
@@ -938,39 +1112,114 @@ def _validate_llm_metadata(raw: Any, label: str) -> dict[str, str]:
     if not isinstance(raw, dict):
         raise ValueError(f"{label} must be an object")
     _require_exact_keys(raw, {"provider", "model_id", "run_id"}, label)
-    return {
-        key: _validate_identifier(raw[key], f"{label}.{key}")
-        for key in ("provider", "model_id", "run_id")
-    }
+    values = {}
+    for key in ("provider", "model_id", "run_id"):
+        value = raw[key]
+        if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+            raise ValueError(f"{label}.{key} is invalid")
+        values[key] = value
+    return values
 
 
-def _validate_identifier(value: Any, label: str) -> str:
-    if not isinstance(value, str):
-        raise ValueError(f"{label} must be a string")
-    normalized = value.strip()
-    if not normalized or len(normalized) > 120 or any(
-        character in normalized for character in "\r\n"
-    ):
-        raise ValueError(f"{label} is invalid")
-    return normalized
-
-
-def _validate_narrative(
-    value: Any,
+def _validate_code_list(
+    raw: Any,
+    allowed: set[str],
     label: str,
     minimum: int,
-    maximum: int,
+) -> list[str]:
+    if (
+        not isinstance(raw, list)
+        or len(raw) < minimum
+        or len(raw) != len(set(raw))
+        or any(not isinstance(value, str) or value not in allowed for value in raw)
+    ):
+        raise ValueError(f"{label} contains unregistered codes")
+    return list(raw)
+
+
+def _render_proposal_prompt(context: dict[str, Any]) -> str:
+    _validate_context(context)
+    return "\n".join(
+        [
+            "# Stage Four Factor Hypothesis Proposal",
+            "",
+            "Return JSON only and follow the supplied response shape.",
+            "",
+            "Rules:",
+            "- Propose exactly five cards using five distinct registered primitives.",
+            "- Copy thesis, mechanism, and falsification codes from each primitive.",
+            "- Do not add narrative, formulas, thresholds, numbers, or parameters.",
+            "- Use only registered roles, directions, and horizon buckets.",
+            "- Do not infer or request holdout results or run a backtest.",
+            "",
+            "Response shape:",
+            json.dumps(proposal_response_shape(), indent=2, ensure_ascii=False),
+            "",
+            "Sanitized research context:",
+            json.dumps(context, indent=2, sort_keys=True, ensure_ascii=False),
+        ]
+    )
+
+
+def _render_reflection_prompt(
+    context: dict[str, Any],
+    proposal: dict[str, Any],
 ) -> str:
-    if not isinstance(value, str):
-        raise ValueError(f"{label} must be a string")
-    normalized = " ".join(value.split())
-    if not minimum <= len(normalized) <= maximum:
-        raise ValueError(f"{label} length must be between {minimum} and {maximum}")
-    if _FORBIDDEN_NARRATIVE.search(normalized):
-        raise ValueError(
-            f"{label} contains a formula, number, threshold, or frozen parameter"
-        )
-    return normalized
+    _validate_context(context)
+    return "\n".join(
+        [
+            "# Stage Four Factor Hypothesis Reflection",
+            "",
+            "Return JSON only and follow the supplied response shape.",
+            "",
+            "Rules:",
+            "- Review every card exactly once using registered issue codes.",
+            "- Retain between two and four final cards.",
+            "- A revision must keep the same card ID and primitive.",
+            "- Revised cards may only select registered codes and enum values.",
+            "- Do not add narrative, formulas, thresholds, numbers, or parameters.",
+            "- Do not access holdouts, run a backtest, or claim performance.",
+            "",
+            "Response shape:",
+            json.dumps(reflection_response_shape(), indent=2, ensure_ascii=False),
+            "",
+            f"Context fingerprint: `{context['context_fingerprint']}`",
+            "",
+            "Proposal:",
+            json.dumps(proposal, indent=2, sort_keys=True, ensure_ascii=False),
+        ]
+    )
+
+
+def _raw_card(card: dict[str, Any]) -> dict[str, Any]:
+    return {key: card[key] for key in _RAW_CARD_KEYS}
+
+
+def _raw_review(review: dict[str, Any]) -> dict[str, Any]:
+    raw = {
+        "card_id": review["card_id"],
+        "decision": review["decision"],
+        "issues": list(review["issues"]),
+    }
+    if "revised_card" in review:
+        raw["revised_card"] = _raw_card(review["revised_card"])
+    return raw
+
+
+def _reject_unsafe_source_fields(value: Any) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            normalized = str(key).lower()
+            if (
+                normalized in _FORBIDDEN_SOURCE_KEYS
+                or normalized.startswith("test_")
+                or normalized.startswith("forward_")
+            ):
+                raise ValueError(f"source exposes forbidden field: {key}")
+            _reject_unsafe_source_fields(item)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_unsafe_source_fields(item)
 
 
 def _require_exact_keys(
@@ -984,26 +1233,9 @@ def _require_exact_keys(
     extra = set(value) - required
     if missing or extra:
         raise ValueError(
-            f"{label} has invalid keys: missing={sorted(missing)}, extra={sorted(extra)}"
+            f"{label} has invalid keys: missing={sorted(missing)}, "
+            f"extra={sorted(extra)}"
         )
-
-
-def _reject_unsafe_ledger_fields(value: Any) -> None:
-    if isinstance(value, dict):
-        for key, item in value.items():
-            normalized = str(key).lower()
-            if (
-                normalized in _FORBIDDEN_LEDGER_KEYS
-                or normalized.startswith("test_")
-                or normalized.startswith("forward_")
-            ):
-                raise ValueError(
-                    f"stage-three ledger exposes forbidden field: {key}"
-                )
-            _reject_unsafe_ledger_fields(item)
-    elif isinstance(value, list):
-        for item in value:
-            _reject_unsafe_ledger_fields(item)
 
 
 def _append_ledger_event(
