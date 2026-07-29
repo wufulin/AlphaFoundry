@@ -102,7 +102,7 @@ replication，不重复消费预算。同一来源和开发数据的不同实验
 
 ## 正式开发期结果
 
-- Experiment ID：`c59afdc328242bef544039e7`
+- Experiment ID：`0cd38b8df21ed940bda00cd4`
 - Rank winner：`drawdown_state_gate`
 - Frozen selection：`baseline`
 - Promoted：`false`
