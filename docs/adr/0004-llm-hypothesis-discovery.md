@@ -15,14 +15,14 @@
 
 阶段四使用 `stage4-v2`，只进行假设发现，不执行 Backtrader：
 
-- 输入只有项目内固定阶段三追加式账本中的脱敏开发期结论；事件必须匹配精确 schema。
+- 输入只有版本化 Stage 3 台账快照中的脱敏开发期结论；事件必须匹配精确 schema。
 - 不输入市场行情、test/forward 指标、交易明细或完整回测报告。
 - 不允许修改阶段一冻结的布林参数。
 - 不允许任意公式、数字参数或阈值。
 - 输出状态固定为 `pending_human_review`。
 - 输出固定记录 `backtest_authorized=false`、`statistical_budget_consumed=false` 和 `holdout_accessed=false`。
 
-这些权限位和上下文指纹会在批次构建及账本登记时重新校验。校验器会重读固定的正式阶段三账本，并要求批次上下文逐字一致；CLI 和公开 Python API 都不接受替代来源或替代发现账本路径。
+这些权限位和上下文指纹会在批次构建及账本登记时重新校验。校验器会重读版本化 Stage 3 正式快照，并要求批次上下文逐字一致；CLI 和公开 Python API 都不接受替代来源或替代发现账本路径。
 
 ### 注册因子原语
 

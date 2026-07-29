@@ -102,7 +102,7 @@ CLI 的 `--ledger` 指向追加式 JSONL 账本。第一次登记消耗并锁定
 
 ### 阶段四：LLM 假设发现与自我反思
 
-`hypothesis_discovery.py` 是独立的提案控制面，只依赖阶段三账本读取函数，不导入行情、策略、优化器或 Backtrader runner。`stage4-v2` 只读取项目内固定的阶段三账本，并对注册、完成事件执行精确 schema 校验；CLI 和公开 Python API 都不能替换来源或发现账本。模块把正式事件压缩成脱敏上下文，并注册六类只能使用滞后 OHLC 的因子原语。
+`hypothesis_discovery.py` 是独立的提案控制面，只依赖阶段三账本读取函数，不导入行情、策略、优化器或 Backtrader runner。`stage4-v2` 只读取版本化的阶段三脱敏台账快照，并对注册、完成事件执行精确 schema 校验；CLI 和公开 Python API 都不能替换来源或发现账本。模块把正式事件压缩成脱敏上下文，并注册六类只能使用滞后 OHLC 的因子原语。
 
 ```mermaid
 flowchart LR
@@ -125,7 +125,7 @@ proposal pass 必须输出五张使用不同原语的结构化卡片；reflectio
 `approved_factors.py` 是纯因子状态层，只接受 `ts + close`，不导入策略、runner
 或数据 provider。三个实现都先 `shift(1)`，因此交易日 `t` 的状态只依赖
 `t-1` 及更早数据。`factor_preregistration.py` 负责绑定正式 Stage 4 批次、
-假设账本、实现源码 SHA256、结构化规范、候选家族和统计协议。
+版本化首次登记快照、实现源码 SHA256、结构化规范、候选家族和统计协议。
 
 ```mermaid
 flowchart LR
@@ -145,8 +145,8 @@ flowchart LR
 train、validation、test 和 forward。
 
 阶段五只预留三个非控制假设的 Holm 预算，不读取行情、不运行 Backtrader、
-不访问留出集，也不产生收益结论。真实清单保存在
-`docs/research/tsla_stage5_factor_preregistration.json`，决策见
+不访问留出集，也不产生收益结论。版本化 Stage 3/4 来源快照和真实清单均保存在 `docs/research/`，因此干净检出
+也能精确重放。决策见
 `docs/adr/0005-approved-factor-preregistration.md`。
 
 ### 数据与执行约束

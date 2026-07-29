@@ -420,3 +420,27 @@ def test_tracked_stage5_preregistration_replays_exactly(governed_source):
     assert tracked["source_batch_id"] == "5704a63b9986105e9c302274"
     assert tracked["backtest_authorized"] is False
     assert tracked["market_data_accessed"] is False
+
+
+def test_versioned_source_snapshots_support_clean_checkout_replay():
+    root = Path(__file__).resolve().parents[2]
+
+    assert discovery._STAGE3_RESEARCH_LEDGER == (
+        root / "docs/research/tsla_stage3_factor_ledger_snapshot.jsonl"
+    )
+    assert prereg._SOURCE_HYPOTHESIS_LEDGER == (
+        root / "docs/research/tsla_stage4_hypothesis_ledger_snapshot.jsonl"
+    )
+    assert discovery._STAGE3_RESEARCH_LEDGER.is_file()
+    assert prereg._SOURCE_HYPOTHESIS_LEDGER.is_file()
+
+    tracked = json.loads(
+        (
+            root
+            / "docs/research/tsla_stage5_factor_preregistration.json"
+        ).read_text(encoding="utf-8")
+    )
+    rebuilt = prereg.build_preregistration_manifest()
+
+    assert rebuilt == tracked
+    prereg.validate_preregistration_manifest(rebuilt)
