@@ -149,6 +149,66 @@ train、validation、test 和 forward。
 也能精确重放。决策见
 `docs/adr/0005-approved-factor-preregistration.md`。
 
+### 阶段六：批准家族的开发期执行
+
+`approved_factor_strategy.py` 和 `approved_factor_development.py` 构成新的
+开发期执行边界，不修改已有策略或 Stage 3 runner。数据获取命令只请求
+`2015-01-01 <= ts < 2022-01-01` 的 Alpaca split-adjusted 日线；正式 runner
+只接受 row-group 时间统计全部落在该范围内的 Parquet。
+
+```mermaid
+flowchart LR
+  A["Stage 5 manifest and ledger snapshot"] --> B["Exact source validation"]
+  C["Development-only Parquet metadata"] --> D["Reject any row group outside boundary"]
+  D --> E["Verify prior development fingerprint"]
+  B --> F["Register fixed 4-candidate family"]
+  E --> F
+  F --> G["Compute all lagged factors on full development chronology"]
+  G --> H["Train: common eligibility start"]
+  G --> I["Validation: train history warmup, 2020 trade start"]
+  H --> J["4 x 2 Backtrader runs"]
+  I --> J
+  J --> K["Robust ranking and incremental gates"]
+  J --> L["Paired block bootstrap and Holm correction"]
+  K --> M["Freeze candidate or baseline"]
+  L --> M
+  M --> N["Development-only result snapshot"]
+  M -. "Still locked" .-> O["Test and forward"]
+```
+
+共同资格不仅限制入场，也限制权益、指标和 bootstrap 的样本起点。train 首个
+资格日是 `2017-01-03`；validation 携带此前历史，但所有交易、权益和信号输出
+从 2020 分段开始。四候选共享完全相同的窗口。
+
+`run-backtrader-approved-factor-development` 没有 provider、symbol、start、
+end 或 ledger 覆盖参数。Stage 6 清单绑定 Stage 5 预注册、开发数据指纹、
+候选指纹、冻结配置、统计协议和执行源码哈希。首次登记消费一次预算；精确重放
+为 replication；有限 reason code 的追加式失效事件才能开启不消费新预算的
+工程 correction。
+
+真实开发期结果中，`drawdown_state_gate` 赢得稳健排名，但它的 train 最差
+IR/alpha 低于 baseline，三个候选的 Holm adjusted p-value 均为 `1.0`，因此
+冻结 baseline。没有加载或输出 test/forward。决策见
+`docs/adr/0006-approved-factor-development.md`。
+
+Stage 6 默认输出目录是
+`outputs/tsla_approved_factor_development_stage6`，核心文件包括：
+
+- `experiment_manifest.json`
+- `candidate_family.json`
+- `development_result_snapshot.json`
+- `development_results.csv`
+- `split_metrics.csv`
+- `multiplicity_results.csv`
+- `factor_readiness.json`
+- `selected_candidate.json`
+- `selected_equity_curve.csv`
+- `selected_trades.csv`
+- `selected_signals.csv`
+- `development_ledger_event.json`
+- `data_metadata.json`
+- `report.md`
+
 ### 数据与执行约束
 
 - 数据来源限定为 Alpaca Markets 或已缓存的 Alpaca CSV/Parquet；不引入 yfinance、akshare、tushare 等其他数据源。
@@ -212,7 +272,7 @@ train、validation、test 和 forward。
 - `audit.py` 只能覆盖已知未来函数渗入模式，不能证明绝对无未来函数。
 - pipeline 对结构不足的 smoke fixture 使用 `source=system` 的 bootstrap 信号，以验证真实 engine/metrics/report 链路；正式研究结论必须依赖 strategy 信号和完整 audit。
 - 第一版 `merge_inclusions` 与 `build_pens` 为可审计的保守实现，性能优化需在全量 TSLA 数据上重新评估。
-- Backtrader 布林带路径的样本外结论依赖真实 Alpaca 数据质量；当前测试使用合成数据和缓存文件验证工程行为，不声称 TSLA 实盘收益。
+- Stage 6 使用真实 Alpaca 开发期缓存验证工程行为和开发期选择，但 baseline 冻结不构成 TSLA 实盘收益承诺；test/forward 仍没有新结论。
 - beta 调整指标使用零无风险利率和线性单因子近似，适合分离低仓位与方向暴露。移动区块 bootstrap 与 Holm 校正控制当前候选家族的开发期多重比较，但不能替代市场状态因子、假设选择偏差修正和真正未观察的纸面交易锁箱。
 - `2022-2026` 的历史结果已经被研究过程观察，只能作为历史稳健性证据，不能重新声明为全新的未触碰样本外数据。
 - Alpaca API 访问需要 `APCA_API_KEY_ID` 和 `APCA_API_SECRET_KEY`；离线复现应使用已缓存的 Alpaca 文件。
@@ -223,5 +283,5 @@ train、validation、test 和 forward。
 - 配置: `pyproject.toml`, `configs/tsla_chanlun.yml`, `configs/tsla_daily.yml`, `configs/tsla_backtrader_bollinger.yml`
 - 缠论核心代码: `src/chanback/data/*`, `src/chanback/chanlun/*`, `src/chanback/strategy/chanlun_strategy.py`, `src/chanback/backtest/*`, `src/chanback/pipeline.py`
 - Backtrader 核心代码: `src/chanback/backtrader_bollinger/*`, `src/chanback/cli.py`
-- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`, `docs/adr/0002-controlled-factor-whitelist.md`, `docs/adr/0003-factor-research-governance.md`, `docs/adr/0004-llm-hypothesis-discovery.md`, `docs/adr/0005-approved-factor-preregistration.md`
+- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`, `docs/adr/0002-controlled-factor-whitelist.md`, `docs/adr/0003-factor-research-governance.md`, `docs/adr/0004-llm-hypothesis-discovery.md`, `docs/adr/0005-approved-factor-preregistration.md`, `docs/adr/0006-approved-factor-development.md`
 - 测试: `tests/data`, `tests/chanlun`, `tests/strategy`, `tests/backtest`, `tests/test_pipeline.py`, `tests/backtrader_bollinger`
