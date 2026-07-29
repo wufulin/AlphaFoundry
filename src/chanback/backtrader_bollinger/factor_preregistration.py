@@ -29,9 +29,9 @@ _SOURCE_BATCH_PATH = (
 )
 _SOURCE_HYPOTHESIS_LEDGER = (
     _PROJECT_ROOT
-    / "outputs"
-    / "research_ledger"
-    / "backtrader_factor_hypotheses.jsonl"
+    / "docs"
+    / "research"
+    / "tsla_stage4_hypothesis_ledger_snapshot.jsonl"
 )
 _PREREGISTRATION_LEDGER = (
     _PROJECT_ROOT

@@ -134,9 +134,10 @@ chanback register-backtrader-factor-discovery \
   --out outputs/tsla_factor_hypothesis_discovery/registered
 ```
 
-The source and discovery ledgers are fixed to
-`outputs/research_ledger/backtrader_bollinger_factors.jsonl` and
-`outputs/research_ledger/backtrader_factor_hypotheses.jsonl`; neither CLI nor
+The Stage 3 source is the versioned redacted snapshot
+`docs/research/tsla_stage3_factor_ledger_snapshot.jsonl`; the live discovery
+ledger remains fixed at
+`outputs/research_ledger/backtrader_factor_hypotheses.jsonl`. Neither CLI nor
 public Python APIs accept alternate paths. Registered batches remain
 `pending_human_review` with `backtest_authorized=false`,
 `statistical_budget_consumed=false`, and `holdout_accessed=false`. The first
@@ -164,8 +165,9 @@ chanback preregister-backtrader-approved-factors \
   --out outputs/tsla_approved_factor_preregistration_stage5
 ```
 
-The command accepts no market-data, source-batch, or ledger path. It writes to
-the canonical append-only ledger
+The command accepts no market-data, source-batch, or ledger path. Its immutable
+sources are the tracked Stage 3 and Stage 4 snapshots under `docs/research/`;
+new registrations are written to the canonical append-only ledger
 `outputs/research_ledger/backtrader_approved_factor_preregistrations.jsonl`.
 Stage five reserves the three-test Holm family but leaves
 `backtest_authorized=false`, `development_backtest_authorized=false`,

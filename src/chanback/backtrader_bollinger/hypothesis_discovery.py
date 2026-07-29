@@ -16,9 +16,9 @@ from chanback.backtrader_bollinger.governance import read_experiment_ledger
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _STAGE3_RESEARCH_LEDGER = (
     _PROJECT_ROOT
-    / "outputs"
-    / "research_ledger"
-    / "backtrader_bollinger_factors.jsonl"
+    / "docs"
+    / "research"
+    / "tsla_stage3_factor_ledger_snapshot.jsonl"
 )
 _HYPOTHESIS_DISCOVERY_LEDGER = (
     _PROJECT_ROOT
