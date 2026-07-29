@@ -24,6 +24,11 @@ from chanback.backtrader_bollinger.hypothesis_discovery import (
     write_preparation_outputs,
     write_reflection_outputs,
 )
+from chanback.backtrader_bollinger.factor_preregistration import (
+    build_preregistration_manifest,
+    register_preregistration,
+    write_preregistration_outputs,
+)
 from chanback.backtrader_bollinger.report import write_factor_outputs, write_research_outputs
 from chanback.backtrader_bollinger.runner import run_research_pipeline
 from chanback.pipeline import run_daily_pipeline, run_pipeline
@@ -234,6 +239,23 @@ def register_backtrader_factor_discovery_cmd(
         f"wrote {out} batch={batch['batch_id']} "
         f"registration={registration['registration_type']} "
         f"final_cards={len(batch['final_cards'])} "
+        "backtest_authorized=False"
+    )
+
+
+@app.command("preregister-backtrader-approved-factors")
+def preregister_backtrader_approved_factors_cmd(
+    out: Path = typer.Option(
+        Path("outputs/tsla_approved_factor_preregistration_stage5")
+    ),
+) -> None:
+    manifest = build_preregistration_manifest()
+    registration = register_preregistration(manifest)
+    write_preregistration_outputs(out, manifest, registration)
+    typer.echo(
+        f"wrote {out} preregistration={manifest['preregistration_id']} "
+        f"registration={registration['registration_type']} "
+        f"candidates={len(manifest['candidate_family'])} "
         "backtest_authorized=False"
     )
 

@@ -1,0 +1,213 @@
+{
+  "approval_record": {
+    "basis": "user_enter_next_stage_instruction",
+    "scope": "all_stage4_final_cards",
+    "status": "approved_for_deterministic_implementation"
+  },
+  "approved_card_ids": [
+    "hyp_volatility_state",
+    "hyp_momentum_persistence",
+    "hyp_drawdown_state"
+  ],
+  "backtest_authorized": false,
+  "candidate_family": [
+    {
+      "behavior_fingerprint": "bd6db2c2546c8231",
+      "candidate_id": "baseline",
+      "card_id": null,
+      "common_eligibility_rule": "all_approved_factors_ready",
+      "factor_count": 0,
+      "hypothesis_id": "control",
+      "implementation_fingerprint": "554d287c8c0c9ff0",
+      "implementation_id": "stage3_baseline_control",
+      "interaction_terms": [],
+      "policy_code": "frozen_stage3_baseline",
+      "primitive_id": null
+    },
+    {
+      "behavior_fingerprint": "6f1bb397c44a2cc6",
+      "candidate_id": "volatility_state_sizing",
+      "card_id": "hyp_volatility_state",
+      "common_eligibility_rule": "all_approved_factors_ready",
+      "factor_count": 1,
+      "hypothesis_id": "hyp_volatility_state",
+      "implementation_fingerprint": "49c1ed4f07fac28b",
+      "implementation_id": "volatility_state_sizing",
+      "interaction_terms": [],
+      "policy_code": "clip_ratio_and_never_lever",
+      "primitive_id": "realized_volatility_regime"
+    },
+    {
+      "behavior_fingerprint": "e1d6ac9915ba38df",
+      "candidate_id": "momentum_persistence_confirmation",
+      "card_id": "hyp_momentum_persistence",
+      "common_eligibility_rule": "all_approved_factors_ready",
+      "factor_count": 1,
+      "hypothesis_id": "hyp_momentum_persistence",
+      "implementation_fingerprint": "64b9ecbd138fd0db",
+      "implementation_id": "momentum_persistence_confirmation",
+      "interaction_terms": [],
+      "policy_code": "confirm_only_when_both_horizons_match_side",
+      "primitive_id": "momentum_persistence"
+    },
+    {
+      "behavior_fingerprint": "a42b8a7301252ac1",
+      "candidate_id": "drawdown_state_gate",
+      "card_id": "hyp_drawdown_state",
+      "common_eligibility_rule": "all_approved_factors_ready",
+      "factor_count": 1,
+      "hypothesis_id": "hyp_drawdown_state",
+      "implementation_fingerprint": "a36803b09d4fcddc",
+      "implementation_id": "drawdown_state_gate",
+      "interaction_terms": [],
+      "policy_code": "block_long_below_registered_drawdown_gate",
+      "primitive_id": "drawdown_state"
+    }
+  ],
+  "candidate_set_fingerprint": "dbeade2a417666d8aa2c9f2be71e5cc9f5ac3950d6e64299f6e4265409e75828",
+  "development_backtest_authorized": false,
+  "execution_boundary": {
+    "common_eligibility_rule": "all_approved_factors_ready",
+    "common_warmup_bars": 253,
+    "factor_state_construction": "full_chronology_before_split",
+    "factor_state_input": "no_market_data_loaded_in_stage5",
+    "factor_state_timing": "strictly_lagged_one_bar",
+    "holdout_splits": [
+      "test",
+      "forward"
+    ],
+    "selection_splits": [
+      "train",
+      "validation"
+    ]
+  },
+  "family_id": "tsla_approved_factor_implementations_v1",
+  "frozen_stage_one_params": {
+    "bandwidth_lookback": 90,
+    "bandwidth_quantile": 0.15,
+    "bb_devfactor": 2.0,
+    "bb_period": 20,
+    "volume_multiplier": 1.2,
+    "volume_sma_period": 20
+  },
+  "holdout_access_authorized": false,
+  "human_approval_recorded": true,
+  "implementation_authorized": true,
+  "implementation_source_sha256": "11f8ebb14b416f763c8a0ae817223207e9ed5cc23ef2f88ab2df7726fec9d94e",
+  "implementation_spec_fingerprint": "5bdedee200cc45af7354b780158cd7bd6b601059487a8a37aa2f931425dd65ba",
+  "implementation_specs": [
+    {
+      "calculation_code": "lagged_reference_vol_over_lagged_short_vol",
+      "card_id": "hyp_volatility_state",
+      "direction_scope": "both",
+      "implementation_id": "volatility_state_sizing",
+      "output_columns": [
+        "volatility_short",
+        "volatility_reference",
+        "volatility_size_multiplier",
+        "volatility_ready"
+      ],
+      "parameters": {
+        "annualization": 252,
+        "maximum_multiplier": 1.0,
+        "minimum_multiplier": 0.5,
+        "reference_window": 60,
+        "short_window": 20
+      },
+      "policy_code": "clip_ratio_and_never_lever",
+      "primitive_id": "realized_volatility_regime",
+      "required_columns": [
+        "close"
+      ],
+      "role": "position_sizing",
+      "timing": "close[t-1] and earlier"
+    },
+    {
+      "calculation_code": "lagged_return_sign_agreement",
+      "card_id": "hyp_momentum_persistence",
+      "direction_scope": "both",
+      "implementation_id": "momentum_persistence_confirmation",
+      "output_columns": [
+        "momentum_return_short",
+        "momentum_return_long",
+        "momentum_direction",
+        "momentum_ready"
+      ],
+      "parameters": {
+        "long_horizon": 60,
+        "short_horizon": 20
+      },
+      "policy_code": "confirm_only_when_both_horizons_match_side",
+      "primitive_id": "momentum_persistence",
+      "required_columns": [
+        "close"
+      ],
+      "role": "entry_confirmation",
+      "timing": "close[t-1] and earlier"
+    },
+    {
+      "calculation_code": "lagged_close_over_lagged_rolling_peak_minus_one",
+      "card_id": "hyp_drawdown_state",
+      "direction_scope": "long",
+      "implementation_id": "drawdown_state_gate",
+      "output_columns": [
+        "drawdown_from_peak",
+        "drawdown_long_allowed",
+        "drawdown_ready"
+      ],
+      "parameters": {
+        "long_gate": -0.2,
+        "lookback": 252
+      },
+      "policy_code": "block_long_below_registered_drawdown_gate",
+      "primitive_id": "drawdown_state",
+      "required_columns": [
+        "close"
+      ],
+      "role": "regime_filter",
+      "timing": "close[t-1] and earlier"
+    }
+  ],
+  "llm_used_for_implementation": false,
+  "manifest_fingerprint": "691c1dc632c55f7124593b5cfececc1036045c792bfdaab16cebecd7cc8258c1",
+  "market_data_accessed": false,
+  "preregistration_id": "0a11f56e9da51d3b9d740594",
+  "protocol_fingerprint": "f1eecc83a26c1a03c6717c2701eec3fa308e8f179617fa65cf2e1025f0be24dd",
+  "protocol_version": "stage5-v1",
+  "schema_version": 1,
+  "source_batch_id": "5704a63b9986105e9c302274",
+  "source_context_fingerprint": "2e7cca2a2e72d93915f36db7ba1b2296286f977ba8893083b5b68ca3e550f8c9",
+  "source_registration_fingerprint": "2ceceb6e26e8f6bd635c949b99c2df8074b74dfaf627890dfe36a1d22a607056",
+  "source_stage3_config_fingerprint": "95332bcea3f72d296cd821be379e0e1ed5b45fe7eae731ac51129190cf92a2a4",
+  "source_stage3_experiment_id": "f33a53ffc19c30e96451b393",
+  "statistical_budget_consumed": false,
+  "statistical_budget_reserved": true,
+  "statistical_protocol": {
+    "bootstrap_block_size": 20,
+    "bootstrap_samples": 2000,
+    "bootstrap_seed": 20260729,
+    "candidate_composition": "control_plus_single_factor_candidates",
+    "candidate_count": 4,
+    "common_eligibility_rule": "all_approved_factors_ready",
+    "common_warmup_bars": 253,
+    "factor_state_construction": "full_chronology_before_split",
+    "factor_state_timing": "strictly_lagged_one_bar",
+    "family_id": "tsla_approved_factor_implementations_v1",
+    "familywise_alpha": 0.1,
+    "holdout_splits": [
+      "test",
+      "forward"
+    ],
+    "incremental_test": "paired_moving_block_bootstrap_mean_daily_return",
+    "interaction_candidates_allowed": false,
+    "maximum_variants_per_hypothesis": 1,
+    "multiplicity_method": "holm_bonferroni",
+    "non_control_hypothesis_count": 3,
+    "protocol_version": "stage5-v1",
+    "schema_version": 1,
+    "selection_splits": [
+      "train",
+      "validation"
+    ]
+  }
+}

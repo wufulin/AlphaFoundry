@@ -120,6 +120,35 @@ proposal pass 必须输出五张使用不同原语的结构化卡片；reflectio
 
 同一上下文只允许一个发现批次。完全相同的重跑记为 replication；换一组回答会被视为 response shopping 并拒绝。批次构建和账本登记都会重读固定阶段三账本，并重新计算上下文、协议、提案、反思及 batch ID 指纹；批次中的上下文必须与正式来源逐字一致。阶段四输出只供人工审批，不运行策略、不消耗新的统计搜索预算，也不生成超额收益结论。真实首轮提案、反思和批次保存在 `docs/research/tsla_stage4_llm_*.json`，决策见 `docs/adr/0004-llm-hypothesis-discovery.md`。
 
+### 阶段五：确定性因子实现与预注册
+
+`approved_factors.py` 是纯因子状态层，只接受 `ts + close`，不导入策略、runner
+或数据 provider。三个实现都先 `shift(1)`，因此交易日 `t` 的状态只依赖
+`t-1` 及更早数据。`factor_preregistration.py` 负责绑定正式 Stage 4 批次、
+假设账本、实现源码 SHA256、结构化规范、候选家族和统计协议。
+
+```mermaid
+flowchart LR
+  A["Canonical Stage 4 batch and ledger"] --> B["Exact source validation"]
+  B --> C["Deterministic lagged implementations"]
+  C --> D["Source and specification fingerprints"]
+  D --> E["Baseline plus three single-factor candidates"]
+  E --> F["Holm family and common warmup lock"]
+  F --> G["Append-only preregistration ledger"]
+  G --> H["Development runner not authorized"]
+```
+
+波动率候选使用滞后 20/60 日实现波动率比率并把仓位倍率限制在 `0.5-1.0`；
+动量候选要求滞后 20/60 日收益同号；回撤候选在相对滞后 252 日峰值低于
+`-20%` 时阻止新多头。四候选统一使用 `all_approved_factors_ready`，从第
+253 根 bar 起进入可比样本。因子状态必须先在完整时间顺序上因果计算，再切分
+train、validation、test 和 forward。
+
+阶段五只预留三个非控制假设的 Holm 预算，不读取行情、不运行 Backtrader、
+不访问留出集，也不产生收益结论。真实清单保存在
+`docs/research/tsla_stage5_factor_preregistration.json`，决策见
+`docs/adr/0005-approved-factor-preregistration.md`。
+
 ### 数据与执行约束
 
 - 数据来源限定为 Alpaca Markets 或已缓存的 Alpaca CSV/Parquet；不引入 yfinance、akshare、tushare 等其他数据源。
@@ -194,5 +223,5 @@ proposal pass 必须输出五张使用不同原语的结构化卡片；reflectio
 - 配置: `pyproject.toml`, `configs/tsla_chanlun.yml`, `configs/tsla_daily.yml`, `configs/tsla_backtrader_bollinger.yml`
 - 缠论核心代码: `src/chanback/data/*`, `src/chanback/chanlun/*`, `src/chanback/strategy/chanlun_strategy.py`, `src/chanback/backtest/*`, `src/chanback/pipeline.py`
 - Backtrader 核心代码: `src/chanback/backtrader_bollinger/*`, `src/chanback/cli.py`
-- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`, `docs/adr/0002-controlled-factor-whitelist.md`, `docs/adr/0003-factor-research-governance.md`
+- 评估决策: `docs/adr/0001-beta-adjusted-development-ranking.md`, `docs/adr/0002-controlled-factor-whitelist.md`, `docs/adr/0003-factor-research-governance.md`, `docs/adr/0004-llm-hypothesis-discovery.md`, `docs/adr/0005-approved-factor-preregistration.md`
 - 测试: `tests/data`, `tests/chanlun`, `tests/strategy`, `tests/backtest`, `tests/test_pipeline.py`, `tests/backtrader_bollinger`
