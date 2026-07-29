@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -521,11 +522,12 @@ def test_stage_six_cli_has_no_holdout_or_ledger_overrides():
     )
 
     assert result.exit_code == 0
-    assert "--input" in result.stdout
-    assert "--config" in result.stdout
-    assert "--out" in result.stdout
-    assert "--start" not in result.stdout
-    assert "--end" not in result.stdout
-    assert "--provider" not in result.stdout
-    assert "--ledger" not in result.stdout
-    assert "--symbol" not in result.stdout
+    help_text = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    assert "--input" in help_text
+    assert "--config" in help_text
+    assert "--out" in help_text
+    assert "--start" not in help_text
+    assert "--end" not in help_text
+    assert "--provider" not in help_text
+    assert "--ledger" not in help_text
+    assert "--symbol" not in help_text
