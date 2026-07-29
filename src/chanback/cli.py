@@ -7,6 +7,16 @@ import yaml
 
 from chanback.data.providers import AlpacaProvider, CsvProvider, PolygonProvider
 from chanback.backtrader_bollinger.config import load_bollinger_config
+from chanback.backtrader_bollinger.approved_factor_development import (
+    build_development_manifest,
+    complete_development_experiment,
+    fail_development_experiment,
+    fetch_development_bars,
+    read_development_parquet,
+    register_development_experiment,
+    run_development_experiment,
+    write_development_outputs,
+)
 from chanback.backtrader_bollinger.data import load_or_fetch_bars, prepare_backtrader_bars
 from chanback.backtrader_bollinger.governed_experiment import run_governed_factor_research_pipeline
 from chanback.backtrader_bollinger.governance import (
@@ -257,6 +267,75 @@ def preregister_backtrader_approved_factors_cmd(
         f"registration={registration['registration_type']} "
         f"candidates={len(manifest['candidate_family'])} "
         "backtest_authorized=False"
+    )
+
+
+@app.command("fetch-backtrader-approved-factor-development-data")
+def fetch_backtrader_approved_factor_development_data_cmd(
+    out: Path = typer.Option(
+        Path(
+            "outputs/tsla_approved_factor_development_stage6/"
+            "TSLA_1d_development.parquet"
+        )
+    ),
+) -> None:
+    bars, metadata = fetch_development_bars(out)
+    typer.echo(
+        f"wrote {out} bars={len(bars)} "
+        f"holdout_rows_loaded={metadata['holdout_rows_loaded']}"
+    )
+
+
+@app.command("run-backtrader-approved-factor-development")
+def run_backtrader_approved_factor_development_cmd(
+    input_path: Path = typer.Option(
+        ...,
+        "--input",
+        "--input-path",
+    ),
+    out: Path = typer.Option(
+        Path("outputs/tsla_approved_factor_development_stage6")
+    ),
+    config_path: Path = typer.Option(
+        Path("configs/tsla_backtrader_bollinger.yml"),
+        "--config",
+    ),
+) -> None:
+    config = load_bollinger_config(config_path)
+    bars, metadata = read_development_parquet(input_path)
+    manifest = build_development_manifest(bars, config)
+    registration = register_development_experiment(manifest)
+    try:
+        payload = run_development_experiment(
+            bars,
+            config,
+            manifest,
+        )
+        completion = complete_development_experiment(
+            manifest,
+            payload["selected_candidate"],
+        )
+    except Exception as exc:
+        fail_development_experiment(
+            manifest,
+            type(exc).__name__,
+        )
+        raise
+    write_development_outputs(
+        out,
+        payload,
+        metadata,
+        registration,
+        completion,
+    )
+    selected = payload["selected_candidate"]
+    typer.echo(
+        f"wrote {out} experiment={manifest['experiment_id']} "
+        f"registration={registration['registration_type']} "
+        f"selected={selected['selected_candidate']} "
+        f"rank_winner={selected['rank_winner']} "
+        f"promoted={selected['promoted']} "
+        "holdout_accessed=False"
     )
 
 

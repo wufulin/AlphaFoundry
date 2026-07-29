@@ -1,0 +1,199 @@
+{
+  "candidate_set_fingerprint": "dbeade2a417666d8aa2c9f2be71e5cc9f5ac3950d6e64299f6e4265409e75828",
+  "config_fingerprint": "95332bcea3f72d296cd821be379e0e1ed5b45fe7eae731ac51129190cf92a2a4",
+  "development_data_fingerprint": "2482eded4a8046ae2805d926a8091c0fa93f05abc9d1f522ca57424f0a52dd3b",
+  "experiment_id": "a6142ca1932bdf06e482f6fc",
+  "factor_readiness": {
+    "common_eligibility_rule": "all_approved_factors_ready",
+    "common_warmup_bars": 253,
+    "splits": [
+      {
+        "bar_count": 1006,
+        "eligible_bar_count": 754,
+        "first_eligible_ts": "2017-01-03T05:00:00+00:00",
+        "split": "train"
+      },
+      {
+        "bar_count": 505,
+        "eligible_bar_count": 505,
+        "first_eligible_ts": "2020-01-02T05:00:00+00:00",
+        "split": "validation"
+      }
+    ]
+  },
+  "holdout_accessed": false,
+  "holdout_metrics_emitted": false,
+  "multiplicity_results": [
+    {
+      "behavior_fingerprint": "a42b8a7301252ac1",
+      "candidate_id": "drawdown_state_gate",
+      "familywise_alpha": 0.1,
+      "holm_adjusted_p_value": 1.0,
+      "hypothesis_id": "hyp_drawdown_state",
+      "observation_count": 1259,
+      "observed_mean_daily_increment": -1.78903e-05,
+      "raw_p_value": 1.0,
+      "reject_incremental_null": false
+    },
+    {
+      "behavior_fingerprint": "e1d6ac9915ba38df",
+      "candidate_id": "momentum_persistence_confirmation",
+      "familywise_alpha": 0.1,
+      "holm_adjusted_p_value": 1.0,
+      "hypothesis_id": "hyp_momentum_persistence",
+      "observation_count": 1259,
+      "observed_mean_daily_increment": -2.72386e-05,
+      "raw_p_value": 1.0,
+      "reject_incremental_null": false
+    },
+    {
+      "behavior_fingerprint": "6f1bb397c44a2cc6",
+      "candidate_id": "volatility_state_sizing",
+      "familywise_alpha": 0.1,
+      "holm_adjusted_p_value": 1.0,
+      "hypothesis_id": "hyp_volatility_state",
+      "observation_count": 1259,
+      "observed_mean_daily_increment": -2.9648e-06,
+      "raw_p_value": 1.0,
+      "reject_incremental_null": false
+    }
+  ],
+  "protocol_fingerprint": "f86fd0598293c06f562684edac781e39ec84fa7f0bfbb68620ea3cf5873388ea",
+  "schema_version": 1,
+  "selected_candidate": {
+    "baseline_selection_score": 0.6100000000000001,
+    "candidate": {
+      "behavior_fingerprint": "bd6db2c2546c8231",
+      "candidate_id": "baseline",
+      "card_id": null,
+      "common_eligibility_rule": "all_approved_factors_ready",
+      "factor_count": 0,
+      "hypothesis_id": "control",
+      "implementation_fingerprint": "554d287c8c0c9ff0",
+      "implementation_id": "stage3_baseline_control",
+      "interaction_terms": [],
+      "policy_code": "frozen_stage3_baseline",
+      "primitive_id": null
+    },
+    "multiplicity": {
+      "familywise_alpha": 0.1,
+      "holm_adjusted_p_value": 1.0,
+      "observation_count": 1259,
+      "observed_mean_daily_increment": -1.78902855306778e-05,
+      "raw_p_value": 1.0,
+      "reject_incremental_null": false
+    },
+    "promoted": false,
+    "promotion_reasons": [
+      "worst_development_beta_adjusted_information_ratio failed >= baseline (0.427198 vs 0.561296)",
+      "worst_development_annualized_alpha failed >= baseline (0.0118246 vs 0.020144)"
+    ],
+    "rank_winner": "drawdown_state_gate",
+    "selected_candidate": "baseline",
+    "selection_score": 0.6100000000000001
+  },
+  "selection_splits": [
+    "train",
+    "validation"
+  ],
+  "source_preregistration_id": "0a11f56e9da51d3b9d740594",
+  "split_metrics": [
+    {
+      "annualized_alpha": 0.0201440286,
+      "beta_adjusted_information_ratio": 0.5612956381,
+      "candidate_id": "baseline",
+      "max_drawdown": -0.0422220013,
+      "sharpe": 0.6850790678,
+      "split": "train",
+      "total_return": 0.0756179685,
+      "trade_count": 13,
+      "turnover": 2.0442169041,
+      "volatility_matched_excess_return": -0.0009280947
+    },
+    {
+      "annualized_alpha": 0.06472801,
+      "beta_adjusted_information_ratio": 1.1892740925,
+      "candidate_id": "baseline",
+      "max_drawdown": -0.0479422801,
+      "sharpe": 1.7759059048,
+      "split": "validation",
+      "total_return": 0.22167746,
+      "trade_count": 8,
+      "turnover": 1.1443933478,
+      "volatility_matched_excess_return": -0.0411991169
+    },
+    {
+      "annualized_alpha": 0.0191862287,
+      "beta_adjusted_information_ratio": 0.5456701949,
+      "candidate_id": "volatility_state_sizing",
+      "max_drawdown": -0.0414430098,
+      "sharpe": 0.6701943876,
+      "split": "train",
+      "total_return": 0.0723727315,
+      "trade_count": 13,
+      "turnover": 2.0038285535,
+      "volatility_matched_excess_return": -0.0026189717
+    },
+    {
+      "annualized_alpha": 0.0651372401,
+      "beta_adjusted_information_ratio": 1.205190953,
+      "candidate_id": "volatility_state_sizing",
+      "max_drawdown": -0.0479686529,
+      "sharpe": 1.7850268429,
+      "split": "validation",
+      "total_return": 0.2209719663,
+      "trade_count": 8,
+      "turnover": 1.1294803658,
+      "volatility_matched_excess_return": -0.0395255292
+    },
+    {
+      "annualized_alpha": 0.0159869324,
+      "beta_adjusted_information_ratio": 0.6455091063,
+      "candidate_id": "momentum_persistence_confirmation",
+      "max_drawdown": -0.0349352036,
+      "sharpe": 0.6782987703,
+      "split": "train",
+      "total_return": 0.050574741,
+      "trade_count": 6,
+      "turnover": 0.9697336986,
+      "volatility_matched_excess_return": -0.0011460939
+    },
+    {
+      "annualized_alpha": 0.0519471693,
+      "beta_adjusted_information_ratio": 1.0423093949,
+      "candidate_id": "momentum_persistence_confirmation",
+      "max_drawdown": -0.0478216689,
+      "sharpe": 1.7822492854,
+      "split": "validation",
+      "total_return": 0.2103315079,
+      "trade_count": 6,
+      "turnover": 0.8940434729,
+      "volatility_matched_excess_return": -0.0378458854
+    },
+    {
+      "annualized_alpha": 0.0118245524,
+      "beta_adjusted_information_ratio": 0.4271980726,
+      "candidate_id": "drawdown_state_gate",
+      "max_drawdown": -0.0366138849,
+      "sharpe": 0.415352032,
+      "split": "train",
+      "total_return": 0.0337725668,
+      "trade_count": 10,
+      "turnover": 1.5945461589,
+      "volatility_matched_excess_return": -0.0240171158
+    },
+    {
+      "annualized_alpha": 0.0770650224,
+      "beta_adjusted_information_ratio": 1.4422845585,
+      "candidate_id": "drawdown_state_gate",
+      "max_drawdown": -0.0476542853,
+      "sharpe": 1.9826976986,
+      "split": "validation",
+      "total_return": 0.2440684531,
+      "trade_count": 5,
+      "turnover": 0.6952129297,
+      "volatility_matched_excess_return": -0.0115475351
+    }
+  ],
+  "stage": 6
+}
