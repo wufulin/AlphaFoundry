@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -12,11 +13,30 @@ from chanback.backtrader_bollinger.approved_factors import (
     evaluate_candidate_policy,
 )
 from chanback.backtrader_bollinger.metrics import compute_strategy_metrics
-from chanback.backtrader_bollinger.runner import (
-    BacktraderRunResult,
-    PerShareCommissionInfo,
-)
 from chanback.backtrader_bollinger.strategy import BollingerBandwidthStrategy
+
+
+@dataclass(frozen=True)
+class ApprovedFactorRunResult:
+    trades: list[dict[str, Any]]
+    signals: list[dict[str, Any]]
+    equity_curve: pd.DataFrame
+    metrics: dict[str, Any]
+
+
+class ApprovedFactorCommissionInfo(bt.CommInfoBase):
+    params = (
+        ("commission", 0.0),
+        ("minimum", 0.0),
+        ("stocklike", True),
+        ("commtype", bt.CommInfoBase.COMM_FIXED),
+    )
+
+    def _getcommission(self, size, price, pseudoexec):
+        if size == 0:
+            return 0.0
+        raw = abs(size) * float(self.p.commission)
+        return max(raw, float(self.p.minimum))
 
 
 FACTOR_COLUMNS = (
@@ -179,7 +199,7 @@ def run_approved_factor_backtest(
     commission_per_share: float,
     minimum_commission: float,
     slippage_bps: int,
-) -> BacktraderRunResult:
+) -> ApprovedFactorRunResult:
     if candidate_id not in REGISTERED_CANDIDATE_IDS:
         raise ValueError(f"unknown approved factor candidate: {candidate_id}")
     feed_frame = _build_feed_frame(history_bars, factor_frame)
@@ -205,7 +225,7 @@ def run_approved_factor_backtest(
         cerebro.broker.set_slippage_perc(float(slippage_bps) / 10000)
     if commission_per_share or minimum_commission:
         cerebro.broker.addcommissioninfo(
-            PerShareCommissionInfo(
+            ApprovedFactorCommissionInfo(
                 commission=float(commission_per_share),
                 minimum=float(minimum_commission),
             )
@@ -254,7 +274,7 @@ def run_approved_factor_backtest(
             "ending_equity": float(cerebro.broker.getvalue()),
         }
     )
-    return BacktraderRunResult(
+    return ApprovedFactorRunResult(
         trades=trades,
         signals=_filter_rows_from(
             list(strategy.signals),

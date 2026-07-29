@@ -140,6 +140,57 @@ def test_read_development_parquet_rejects_holdout_before_loading(
         read_development_parquet(path)
 
 
+def test_read_development_parquet_rejects_mixed_symbols_before_loading(
+    tmp_path,
+    monkeypatch,
+):
+    from chanback.backtrader_bollinger import approved_factor_development as module
+
+    path = tmp_path / "mixed-symbols.parquet"
+    mixed = _development_bars()
+    mixed.loc[len(mixed)] = {
+        "symbol": "AAPL",
+        "ts": pd.Timestamp("2021-12-31 06:00:00", tz="UTC"),
+        "open": 175.0,
+        "high": 177.0,
+        "low": 174.0,
+        "close": 176.0,
+        "volume": 2_000_000.0,
+    }
+    mixed.to_parquet(path, index=False)
+    monkeypatch.setattr(
+        module.pd,
+        "read_parquet",
+        lambda *args, **kwargs: pytest.fail(
+            "mixed-symbol parquet was loaded"
+        ),
+    )
+
+    with pytest.raises(ValueError, match="only TSLA"):
+        read_development_parquet(path)
+
+
+def test_execution_fingerprint_covers_inherited_strategy_and_dependencies():
+    from chanback.backtrader_bollinger import approved_factor_development as module
+
+    paths = set(module._EXECUTION_SOURCE_RELATIVE_PATHS)
+    required = {
+        "pyproject.toml",
+        "uv.lock",
+        "src/chanback/backtrader_bollinger/approved_factor_development.py",
+        "src/chanback/backtrader_bollinger/approved_factor_strategy.py",
+        "src/chanback/backtrader_bollinger/approved_factors.py",
+        "src/chanback/backtrader_bollinger/strategy.py",
+        "src/chanback/backtrader_bollinger/metrics.py",
+        "src/chanback/backtrader_bollinger/optimize.py",
+        "src/chanback/backtrader_bollinger/governance.py",
+    }
+
+    assert required <= paths
+    assert "src/chanback/backtrader_bollinger/runner.py" not in paths
+    assert len(module._execution_source_sha256()) == 64
+
+
 def test_manifest_locks_exact_family_and_development_boundary(monkeypatch):
     manifest, config, bars = _manifest(monkeypatch)
 

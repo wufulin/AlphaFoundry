@@ -20,8 +20,14 @@ Stage 6 的目标不是继续优化布林参数，也不是让 LLM 根据回测�
 新增两个模块，不修改原缠论、普通布林或 Stage 3 runner：
 
 - `approved_factor_strategy.py`：独立 Backtrader feed 与策略适配。
+  该模块同时拥有结果类型和佣金模型，不导入旧 runner。
 - `approved_factor_development.py`：固定数据门、清单、账本、四候选执行、
   Holm 检验、报告和确定性结果快照。
+
+为了保持冻结 baseline 的交易语义，策略适配继承
+`BollingerBandwidthStrategy`；执行指纹因此覆盖该基类、因子、指标、排名、
+统计、配置、provider、CLI、`pyproject.toml` 与 `uv.lock`。任一运行依赖变化
+都会生成不同 experiment ID，不能被记为同一实验的 replication。
 
 数据获取与实验执行也使用不同 CLI：
 
@@ -35,7 +41,9 @@ TSLA，数据固定为 Alpaca split-adjusted `1Day`，账本固定为项目内�
 
 正式 runner 只接受 Parquet。读取任何值以前，先检查每个 row group 的 `ts`
 统计；只要最小值早于 `2015-01-01`、最大值达到或晚于 `2022-01-01`，或统计
-缺失，就拒绝整个文件。加载后再次检查：
+缺失，就拒绝整个文件。相同的 metadata gate 要求每个 row group 的 symbol
+统计无空值且 `min=max=TSLA`，混合标的会在读取 OHLCV 前被拒绝。加载后再次
+检查：
 
 - 只存在 TSLA。
 - 每个交易日最多一根 bar。
@@ -94,7 +102,7 @@ replication，不重复消费预算。同一来源和开发数据的不同实验
 
 ## 正式开发期结果
 
-- Experiment ID：`a6142ca1932bdf06e482f6fc`
+- Experiment ID：`c59afdc328242bef544039e7`
 - Rank winner：`drawdown_state_gate`
 - Frozen selection：`baseline`
 - Promoted：`false`

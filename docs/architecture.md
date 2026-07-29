@@ -154,7 +154,12 @@ train、validation、test 和 forward。
 `approved_factor_strategy.py` 和 `approved_factor_development.py` 构成新的
 开发期执行边界，不修改已有策略或 Stage 3 runner。数据获取命令只请求
 `2015-01-01 <= ts < 2022-01-01` 的 Alpaca split-adjusted 日线；正式 runner
-只接受 row-group 时间统计全部落在该范围内的 Parquet。
+只接受 row-group 时间统计全部落在该范围、且每组 symbol 统计无空值并满足
+`min=max=TSLA` 的 Parquet。时间越界或混合标的都会在读取 OHLCV 前失败。
+
+Stage 6 自己拥有 feed、佣金和结果类型，不导入旧 runner。策略适配继承冻结
+baseline 的布林策略基类；基类及所有因子、指标、排名、统计、配置、provider、
+CLI 和依赖锁文件都进入执行 SHA，运行时依赖漂移必然改变 experiment ID。
 
 ```mermaid
 flowchart LR
