@@ -144,3 +144,32 @@ auditable run is tracked in `docs/research/tsla_stage4_llm_proposal.json`,
 `docs/research/tsla_stage4_llm_reflection.json`, and
 `docs/research/tsla_stage4_llm_batch.json`. See
 `docs/adr/0004-llm-hypothesis-discovery.md`.
+
+## Approved Factor Preregistration
+
+Stage five records the user's approval of the three Stage 4 final cards and
+freezes their deterministic, strictly lagged implementations before any market
+data or backtest is used:
+
+- 20/60-day relative realized-volatility position sizing, clipped to `0.5-1.0`
+- 20/60-day momentum sign agreement for directional confirmation
+- 252-day drawdown state with a registered `-20%` long-entry gate
+
+The candidate family contains the frozen baseline and exactly one candidate per
+approved card. All candidates share the 253-bar common warmup; interaction and
+combination candidates are not registered.
+
+```sh
+chanback preregister-backtrader-approved-factors \
+  --out outputs/tsla_approved_factor_preregistration_stage5
+```
+
+The command accepts no market-data, source-batch, or ledger path. It writes to
+the canonical append-only ledger
+`outputs/research_ledger/backtrader_approved_factor_preregistrations.jsonl`.
+Stage five reserves the three-test Holm family but leaves
+`backtest_authorized=false`, `development_backtest_authorized=false`,
+`holdout_access_authorized=false`, and
+`statistical_budget_consumed=false`. The auditable manifest is tracked in
+`docs/research/tsla_stage5_factor_preregistration.json`; see
+`docs/adr/0005-approved-factor-preregistration.md`.
