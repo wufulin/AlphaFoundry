@@ -70,6 +70,26 @@ _DEVELOPMENT_LEDGER = (
     / "backtrader_approved_factor_development.jsonl"
 )
 
+_EXECUTION_SOURCE_RELATIVE_PATHS = (
+    "pyproject.toml",
+    "uv.lock",
+    "src/chanback/cli.py",
+    "src/chanback/data/providers.py",
+    "src/chanback/data/schema.py",
+    "src/chanback/backtrader_bollinger/approved_factor_development.py",
+    "src/chanback/backtrader_bollinger/approved_factor_strategy.py",
+    "src/chanback/backtrader_bollinger/approved_factors.py",
+    "src/chanback/backtrader_bollinger/config.py",
+    "src/chanback/backtrader_bollinger/factor_experiment.py",
+    "src/chanback/backtrader_bollinger/factor_preregistration.py",
+    "src/chanback/backtrader_bollinger/factors.py",
+    "src/chanback/backtrader_bollinger/governance.py",
+    "src/chanback/backtrader_bollinger/hypothesis_discovery.py",
+    "src/chanback/backtrader_bollinger/metrics.py",
+    "src/chanback/backtrader_bollinger/optimize.py",
+    "src/chanback/backtrader_bollinger/strategy.py",
+)
+
 EXPECTED_PREREGISTRATION_ID = "0a11f56e9da51d3b9d740594"
 DEVELOPMENT_START = pd.Timestamp("2015-01-01", tz="UTC")
 VALIDATION_START = pd.Timestamp("2020-01-01", tz="UTC")
@@ -143,12 +163,17 @@ def read_development_parquet(
         raise ValueError(f"development parquet does not exist: {input_path}")
     parquet = pq.ParquetFile(input_path)
     names = parquet.schema_arrow.names
-    if "ts" not in names:
-        raise ValueError("development parquet is missing ts")
+    metadata_columns = {"symbol", "ts"}
+    if not metadata_columns.issubset(names):
+        raise ValueError(
+            "development parquet is missing symbol or ts"
+        )
     ts_index = names.index("ts")
+    symbol_index = names.index("symbol")
     row_group_ranges = []
     for index in range(parquet.metadata.num_row_groups):
-        column = parquet.metadata.row_group(index).column(ts_index)
+        row_group = parquet.metadata.row_group(index)
+        column = row_group.column(ts_index)
         statistics = column.statistics
         if (
             statistics is None
@@ -167,12 +192,25 @@ def read_development_parquet(
                 "development parquet contains or may expose bars outside "
                 "2015-01-01 through 2021-12-31"
             )
+        symbol_statistics = row_group.column(symbol_index).statistics
+        if (
+            symbol_statistics is None
+            or not symbol_statistics.has_min_max
+            or symbol_statistics.min is None
+            or symbol_statistics.max is None
+            or int(symbol_statistics.null_count or 0) != 0
+            or _symbol_stat(symbol_statistics.min) != "TSLA"
+            or _symbol_stat(symbol_statistics.max) != "TSLA"
+        ):
+            raise ValueError(
+                "development parquet row groups must contain only TSLA"
+            )
         row_group_ranges.append(
             {
                 "row_group": index,
                 "minimum_ts": minimum.isoformat(),
                 "maximum_ts": maximum.isoformat(),
-                "row_count": parquet.metadata.row_group(index).num_rows,
+                "row_count": row_group.num_rows,
             }
         )
     required = ["symbol", "ts", "open", "high", "low", "close", "volume"]
@@ -398,7 +436,10 @@ def invalidate_development_experiment(
     experiment_id: str,
     reason_code: str,
 ) -> dict[str, Any]:
-    allowed_reasons = {"common_eligibility_metric_window"}
+    allowed_reasons = {
+        "common_eligibility_metric_window",
+        "terra_runtime_boundary",
+    }
     if reason_code not in allowed_reasons:
         raise ValueError("unsupported stage-six invalidation reason")
 
@@ -1058,10 +1099,14 @@ def _validate_development_frame(frame: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(
             f"development bars require columns: {', '.join(missing)}"
         )
+    symbols = frame["symbol"]
+    if symbols.isna().any() or set(symbols.astype(str)) != {"TSLA"}:
+        raise ValueError(
+            "stage-six development bars must contain only TSLA"
+        )
     work = frame.loc[
         :, ["symbol", "ts", "open", "high", "low", "close", "volume"]
     ].copy()
-    work = work[work["symbol"].astype(str) == "TSLA"].copy()
     work["symbol"] = "TSLA"
     work["ts"] = pd.to_datetime(work["ts"], utc=True, errors="raise")
     for column in ("open", "high", "low", "close", "volume"):
@@ -1313,12 +1358,9 @@ def _development_data_fingerprint(bars: pd.DataFrame) -> str:
 
 def _execution_source_sha256() -> str:
     digest = hashlib.sha256()
-    for name in (
-        "approved_factor_strategy.py",
-        "approved_factor_development.py",
-    ):
-        path = Path(__file__).with_name(name)
-        digest.update(name.encode("ascii"))
+    for relative_path in _EXECUTION_SOURCE_RELATIVE_PATHS:
+        path = _PROJECT_ROOT / relative_path
+        digest.update(relative_path.encode("ascii"))
         digest.update(b"\0")
         digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -1484,6 +1526,12 @@ def _utc_timestamp(value: Any) -> pd.Timestamp:
     if timestamp.tzinfo is None:
         return timestamp.tz_localize("UTC")
     return timestamp.tz_convert("UTC")
+
+
+def _symbol_stat(value: Any) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    return str(value)
 
 
 def _utc_now() -> str:
