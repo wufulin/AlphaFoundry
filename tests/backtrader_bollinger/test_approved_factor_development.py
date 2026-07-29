@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -163,6 +164,63 @@ def test_read_development_parquet_rejects_mixed_symbols_before_loading(
         "read_parquet",
         lambda *args, **kwargs: pytest.fail(
             "mixed-symbol parquet was loaded"
+        ),
+    )
+
+    with pytest.raises(ValueError, match="only TSLA"):
+        read_development_parquet(path)
+
+
+def test_read_development_parquet_rejects_unknown_symbol_null_count(
+    tmp_path,
+    monkeypatch,
+):
+    from chanback.backtrader_bollinger import approved_factor_development as module
+
+    path = tmp_path / "unknown-null-count.parquet"
+    path.touch()
+    ts_statistics = SimpleNamespace(
+        has_min_max=True,
+        min=pd.Timestamp("2016-01-04", tz="UTC"),
+        max=pd.Timestamp("2021-12-31", tz="UTC"),
+    )
+    symbol_statistics = SimpleNamespace(
+        has_min_max=True,
+        min="TSLA",
+        max="TSLA",
+        has_null_count=False,
+        null_count=None,
+    )
+    columns = [
+        "symbol",
+        "ts",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+    ]
+    row_group = SimpleNamespace(
+        num_rows=1,
+        column=lambda index: SimpleNamespace(
+            statistics=(
+                symbol_statistics if index == 0 else ts_statistics
+            )
+        ),
+    )
+    parquet = SimpleNamespace(
+        schema_arrow=SimpleNamespace(names=columns),
+        metadata=SimpleNamespace(
+            num_row_groups=1,
+            row_group=lambda index: row_group,
+        ),
+    )
+    monkeypatch.setattr(module.pq, "ParquetFile", lambda _: parquet)
+    monkeypatch.setattr(
+        module.pd,
+        "read_parquet",
+        lambda *args, **kwargs: pytest.fail(
+            "parquet with unknown symbol null count was loaded"
         ),
     )
 

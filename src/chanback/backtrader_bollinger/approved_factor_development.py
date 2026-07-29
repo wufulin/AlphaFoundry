@@ -198,7 +198,8 @@ def read_development_parquet(
             or not symbol_statistics.has_min_max
             or symbol_statistics.min is None
             or symbol_statistics.max is None
-            or int(symbol_statistics.null_count or 0) != 0
+            or not symbol_statistics.has_null_count
+            or int(symbol_statistics.null_count) != 0
             or _symbol_stat(symbol_statistics.min) != "TSLA"
             or _symbol_stat(symbol_statistics.max) != "TSLA"
         ):
